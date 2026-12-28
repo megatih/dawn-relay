@@ -67,7 +67,7 @@ priv fn main_menu(mut f: RenderFrame,mut g: GameState,key: InputState) {
     let any = id > 0
     let recover = g.library.slots[0].archive || g.library.slots[1].archive || g.library.slots[2].archive
     label(mut f,79.0,top+15.0,"sun.horizon.fill",27.0,0xffc358,5,1)
-    label(mut f,112.0,top+15.0,"FRONTIER AEROSPACE    /    4.3",14.0,0x87e9ee,4,0)
+    label(mut f,112.0,top+15.0,"FRONTIER AEROSPACE    /    4.4.0",14.0,0x87e9ee,4,0)
     label(mut f,56.0,top+86.0,"DAWN",69.0,0xffffff,3,0)
     label(mut f,254.0,top+86.0,"RELAY",69.0,0xffc358,3,0)
     let sub = if any { "SLOT 0$id    /    ${g.save.cleared} OF 25 RELAYS ONLINE" } else { "25 RELAYS    /    5 CHAPTERS" }
@@ -253,7 +253,7 @@ priv fn handbook(mut f: RenderFrame,mut g: GameState,key: InputState) {
         "Escapes end streaks and drain up to 4% of a charging Pulse.",
         "Breaches can damage hull or disable guns. Harvesters steal cargo."]
     let roles = ["GAME","ENGINE","MODELS","RENDERING","AUDIO","INTERFACE","VERSION",""]
-    let team = ["Dawn Relay   /   Frontier Aerospace","Blood","Bloodshot   /   procedural mesh foundry","Metal   /   Apple silicon","Adaptive score and real-time synthesis","AppKit and SF Symbols","4.3   /   macOS",""]
+    let team = ["Dawn Relay   /   Frontier Aerospace","Blood","Bloodshot   /   procedural mesh foundry","Metal   /   Apple silicon","Adaptive score and real-time synthesis","AppKit and SF Symbols","4.4.0   /   macOS",""]
     for i in 0..(if credits { 8u64 } else { tags.len() }) {
         let at = y+64.0+36.0*i.to_f32()
         rect(mut f,x,at-18.0,720.0,1.0,0x456481,0.47,0.0)

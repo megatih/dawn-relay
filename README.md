@@ -5,7 +5,7 @@
 
 **A squad shooter and colony defense game for Apple silicon.** Steer a squad through upgrade gates, hold the road against alien swarms and spend the salvage on a colony that can survive the next siege.
 
-[Download for Mac](https://github.com/megatih/dawn-relay/releases/tag/v4.3.0) · [Player guide](docs/player-guide.md) · [How I built Dawn Relay](https://megatih.github.io/2026-12-28-building-dawn-relay-with-blood-and-codex/) · [Build from source](#build-from-source) · [Playtest results](docs/qa.md)
+[Download for Mac](https://github.com/megatih/dawn-relay/releases/latest) · [Player guide](docs/player-guide.md) · [How I built Dawn Relay](https://megatih.github.io/2026-12-28-building-dawn-relay-with-blood-and-codex/) · [Build from source](#build-from-source) · [Playtest results](docs/qa.md)
 
 ![A shielded squad fights the Swarm Queen in Heart of the Swarm](docs/images/swarm-queen.jpg)
 
@@ -13,11 +13,13 @@
 
 You need **macOS 15 or later** on **Apple silicon**. Dawn Relay runs offline.
 
-The [4.3.0 release](https://github.com/megatih/dawn-relay/releases/tag/v4.3.0) includes `Dawn-Relay.zip`, a checksum and license notices. **The app is ad hoc signed and has not been notarized by Apple.** macOS may block it on first launch. Read [Apple's app security guidance](https://support.apple.com/en-us/102445) or build from source below.
+The [4.4.0 release](https://github.com/megatih/dawn-relay/releases/tag/v4.4.0) includes `Dawn-Relay.zip`, a checksum and license notices. **The app is ad hoc signed and has not been notarized by Apple.** macOS may block it on first launch. Read [Apple's app security guidance](https://support.apple.com/en-us/102445) or build from source below.
 
 Download the ZIP and `SHA256SUMS.txt` into the same folder. In that folder, run `shasum -a 256 -c SHA256SUMS.txt`. After the check passes, expand the ZIP, move **Dawn Relay.app** to Applications and open it.
 
-Choose **New Game** and an empty save slot. Press Return in the colony to deploy. The squad fires automatically. Use the opening countdown to line up with your first upgrade gate.
+Choose **New Game** and an empty save slot. [Quick Tutorials](docs/player-guide.md#starting-a-colony) are on by default. Click **Got it** or press Return to dismiss each tip. You can disable or reset them for each colony in **Settings**.
+
+Press Return in the colony to deploy. The squad fires automatically. Use the opening countdown to line up with your first upgrade gate.
 
 | Action | Control |
 | --- | --- |

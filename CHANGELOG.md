@@ -1,8 +1,12 @@
 # Changelog
 
-## Unreleased
+## [4.4.0](https://github.com/megatih/dawn-relay/releases/tag/v4.4.0) · 29 December 2026
 
-- Quick Tutorials highlight controls and new encounters, pausing the action until you continue. New and existing colonies start with tips on. Turn them off before starting, on a card or in Settings. Reset or re-enable them to replay tips for the current colony.
+The Mac app displays version 4.4.0, build 10.
+
+- 47 [Quick Tutorials](docs/player-guide.md#starting-a-colony) highlight controls and new encounters. Battles pause until you click **Got it** or press Return.
+- New and existing colonies start with tips on. Turn them off before starting, on a card or in Settings.
+- Each colony remembers its completed tips. Reset or re-enable tutorials in Settings to replay them without affecting progress.
 
 ## [4.3.0](https://github.com/megatih/dawn-relay/releases/tag/v4.3.0) · 28 December 2026
 

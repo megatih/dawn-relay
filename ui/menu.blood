@@ -47,6 +47,7 @@ priv fn shade_left(mut f: RenderFrame) {
 
 priv fn pick_colony(mut g: GameState,creating: bool) {
     g.parent = g.screen
+    g.library.new_tutorials = true
     g.library.creating = creating
     g.library.restoring = false
     enter_menu(mut g,.Slots)
@@ -124,7 +125,14 @@ priv fn slot_menu(mut f: RenderFrame,mut g: GameState,key: InputState) {
     let create = g.library.creating
     label(mut f,x,y,if create { "New Game" } else { "Load Game" },38.0,0xffffff,2,0)
     label(mut f,x,y+47.0,if create { "Choose a slot. Replacing an existing colony requires confirmation." } else { "Choose a colony to return to its command center." },18.0,0xbed6e7,1,0)
-    menu_keys(mut g,key,4)
+    menu_keys(mut g,key,if create { 5 } else { 4 })
+    if create {
+        if tutorial_switch(mut f,key,x+254.0,y+432.0,450.0,g.library.new_tutorials,g.focus == 4,true) {
+            g.library.new_tutorials = !g.library.new_tutorials
+            g.cue = cue(6)
+        }
+        label(mut f,x+254.0,y+495.0,"Pause for a quick tip when you meet a new feature.",15.0,0xadd3d8,1,0)
+    }
     for i in 0..3 {
         let id = i+1
         let s = g.library.slots[i]
@@ -158,7 +166,9 @@ priv fn slot_menu(mut f: RenderFrame,mut g: GameState,key: InputState) {
         }
     }
     if nav(mut f,key,x,y+429.0,218.0,"Back","chevron.left",g.focus == 3,true) { enter_menu(mut g,g.parent) }
-    label(mut f,x+702.0,y+454.0,if create { "Progress saves automatically" } else { "Left arrow restores a previous colony" },15.0,0x90b1c6,1,2)
+    if !create {
+        label(mut f,x+702.0,y+454.0,"Left arrow restores a previous colony",15.0,0x90b1c6,1,2)
+    }
 }
 
 priv fn confirm_menu(mut f: RenderFrame,mut g: GameState,key: InputState) {

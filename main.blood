@@ -25,6 +25,7 @@ priv extern service Platform {
 priv enum Screen { Title, Slots, Replace, Guide, Credits, Intro, Ending, Summary, ConfirmLeave, Colony, Inspect, Facility, Settings, Build, Loadout, Routes, Fort, Gallery, Flight, Pause, Arrival, Report }
 
 priv struct GameState {
+    tutorial: TutorialState = TutorialState {}
     save: SaveData
     mission: u64
     battle: Simulation
@@ -185,9 +186,15 @@ priv fn deploy_with_kit(mut g: GameState,kit: Kit) {
 
 priv fn update(mut g: GameState, input: InputState) {
     g.consumed_skip = false
-    g.time += input.elapsed
     g.library.saved = std.num.max(0.0,g.library.saved-input.elapsed)
     g.library.retry = std.num.max(0.0,g.library.retry-input.elapsed)
+    if g.tutorial.reset_prompt && input.pause == 1 {
+        g.tutorial.reset_prompt = false
+        g.consumed_skip = true
+        return
+    }
+    if tutorial_frame(mut g,input) { return }
+    g.time += input.elapsed
     g.warning = std.num.max(0.0, g.warning - input.elapsed)
     g.upgrade_flash = std.num.max(0.0, g.upgrade_flash - input.elapsed)
     if g.screen == .Report || g.screen == .Intro || g.screen == .Ending { g.report_time += input.elapsed }

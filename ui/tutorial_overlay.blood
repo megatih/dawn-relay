@@ -1,0 +1,409 @@
+namespace relay
+
+@derive(Copy)
+priv struct Spotlight { x: f32, y: f32, w: f32, h: f32 }
+
+priv struct TipCard {
+    target: Spotlight
+    icon: str
+    title: str
+    first: str
+    second: str
+}
+
+priv fn spot(x: f32,y: f32,w: f32,h: f32) -> Spotlight {
+    Spotlight { x,y,w,h }
+}
+
+priv fn badge_target(g: GameState,c: Camera) -> Spotlight {
+    let i = affordable_plot(g.save)
+    let p = badge_at(c,if i < 25 { i } else { 7 })
+    spot(p.x,p.y,101.0,48.0)
+}
+
+priv fn squad_target(g: GameState,c: Camera) -> Spotlight {
+    let b = g.battle
+    let center = squad_position(b,g.remainder)
+    let left = c.width
+    let right: f32 = 0.0
+    let top = c.height
+    let bottom: f32 = 0.0
+    // Use the rendered formation, including partial rows and soldiers closing ranks.
+    for i in 0..b.crew {
+        let pos = roster_position(b,center,i)
+        let helmet = project(c,pos.x,2.0,pos.z)
+        let boots = project(c,pos.x,0.0,pos.z+0.35)
+        left = std.num.min(left,std.num.min(helmet.x,boots.x))
+        right = std.num.max(right,std.num.max(helmet.x,boots.x))
+        top = std.num.min(top,helmet.y)
+        bottom = std.num.max(bottom,boots.y)
+    }
+    if b.crew == 0 { return spot(c.width*0.5,c.height*0.7,152.0,122.0) }
+    spot((left+right)*0.5,(top+bottom)*0.5,right-left+100.0,bottom-top+24.0)
+}
+
+priv fn gate_target(g: GameState,c: Camera) -> Spotlight {
+    let z = g.battle.gate_z-g.remainder*0.12
+    let l = project(c,-3.83,2.98,z)
+    let r = project(c,3.83,2.98,z)
+    let base = project(c,0.0,0.0,z)
+    spot((l.x+r.x)*0.5,(l.y+base.y)*0.5-10.0,r.x-l.x+204.0,base.y-l.y+62.0)
+}
+
+priv fn hazard_target(g: GameState,c: Camera,kind: Threat) -> Spotlight {
+    for h in g.battle.hazards {
+        if h.kind != kind || !warnable(h) { continue }
+        if kind == .Fall {
+            let p = project(c,h.x,0.0,3.0)
+            return spot(p.x,p.y,191.0,124.0)
+        }
+        let p = if kind == .Shot {
+            let v = bolt(h,h.z)
+            project(c,v.x,v.y,h.z)
+        } else { project(c,h.x,0.56,h.z) }
+        return spot(p.x,p.y,111.0,82.0)
+    }
+    squad_target(g,c)
+}
+
+priv fn lesson_card(g: GameState,c: Camera) -> TipCard {
+    let w = c.width
+    let h = c.height
+    let cx = w*0.5
+    let cy = h*0.5
+    let objective_box = spot(cx,45.0,364.0,78.0)
+    match g.tutorial.topic {
+        .None | .Colony => TipCard {
+            target: spot(w-166.0,h-70.0,264.0,88.0), icon: "flag.fill", title: "Choose a mission",
+            first: "Select a mission below, then click Deploy", second: "or press Return. Bring salvage home to build.",
+        },
+        .Restart => TipCard {
+            target: spot(cx,h-175.0,428.0,53.0), icon: "arrow.counterclockwise", title: "Pick up the trail",
+            first: "Restart begins the interrupted encounter again.", second: "Deploying elsewhere replaces that restart point.",
+        },
+        .Upgrades => TipCard {
+            target: badge_target(g,c), icon: "shippingbox.fill", title: "Spend your salvage",
+            first: "A gold badge means you can afford an upgrade.", second: "Hover to see the benefit, then click to open it.",
+        },
+        .Facility => TipCard {
+            target: spot(cx,cy+122.0,516.0,77.0), icon: "arrow.up.circle.fill", title: "Upgrade your squad",
+            first: "Barracks add crew, the Arsenal boosts damage", second: "and the Lab improves shields and Pulse.",
+        },
+        .Build => TipCard {
+            target: spot(w-198.0,cy-105.0,320.0,284.0), icon: "bolt.fill", title: "Connect your colony",
+            first: "Pick an empty plot beside a linked building.", second: "Keep a path to the Relay and add reactors for power.",
+        },
+        .Manage => TipCard {
+            target: spot(w-198.0,cy+105.0,320.0,218.0), icon: "square.grid.3x3.fill", title: "Plan your layout",
+            first: "Check adjacency bonuses. Move or swap buildings", second: "to improve links. Scrap support sites for a refund.",
+        },
+        .Inspect => TipCard {
+            target: spot(w-508.0,58.0,376.0,76.0), icon: "viewfinder", title: "Look around",
+            first: "Drag to orbit, scroll to zoom or right-drag to pan.", second: "Follow a ship or drone. Press R to reset the view.",
+        },
+        .Armory => TipCard {
+            target: spot(cx-225.0,cy-210.0,574.0,60.0), icon: "scope", title: "Choose your gear",
+            first: "Click unlocked gear to equip it. Select locked gear", second: "to try it in the range without changing your kit.",
+        },
+        .Specialists => TipCard {
+            target: spot(cx-270.0,cy-210.0,290.0,60.0), icon: "person.3.fill", title: "Choose specialists",
+            first: "Each specialist adds an ability. Use different roles", second: "in each slot. Barracks level 4 opens the third.",
+        },
+        .Equipment => TipCard {
+            target: spot(cx-34.0,cy-210.0,194.0,60.0), icon: "shield.fill", title: "Shields and heavy weapons",
+            first: "Compare shield effects and charged attacks.", second: "Upgrade the Research Lab to unlock more.",
+        },
+        .Mastery => TipCard {
+            target: spot(cx-224.0,cy+222.0,570.0,40.0), icon: "star.fill", title: "Weapon mastery",
+            first: "Every 500 kills with this gun in successful missions", second: "adds one damage, up to three extra damage.",
+        },
+        .Trial => TipCard {
+            target: spot(187.0,50.0,331.0,78.0), icon: "scope", title: "Field trial",
+            first: "Try the selected gear here without spending salvage.", second: "Press Esc to return to the Armory.",
+        },
+        .Guide => TipCard {
+            target: spot(cx,cy+236.0,673.0,158.0), icon: "eye.fill", title: "Study your enemies",
+            first: "Use the arrows to inspect each creature and read", second: "its tactics. Defeated species show a confirmed kill.",
+        },
+        .Flight => TipCard {
+            target: squad_target(g,c), icon: "location.fill", title: "Lead the squad",
+            first: "Steer with the pointer, A/D or the arrow keys.", second: "Your squad fires on its own. Press Q to change targets.",
+        },
+        .Gates => TipCard {
+            target: gate_target(g,c), icon: "arrow.triangle.branch", title: "Choose your upgrade",
+            first: "Steer through the left or right gate for its reward.", second: "The centre gap misses both. Crew tops out at 24.",
+        },
+        .Boost => TipCard {
+            target: spot(w-163.0,h-111.0,263.0,33.0), icon: "timer", title: "Temporary firepower",
+            first: "Watch the timer above Pulse. Make the most of", second: "the extra firepower before it runs out.",
+        },
+        .Shields => TipCard {
+            target: spot(141.0,h-61.0,225.0,77.0), icon: "shield.fill", title: "Protect your crew",
+            first: "Shields intercept hits at their edge. Once exposed,", second: "a hit can cost a soldier. Dodge with the whole squad.",
+        },
+        .Recovery => TipCard {
+            target: spot(87.0,h-61.0,122.0,77.0), icon: "person.badge.plus", title: "Recover a specialist",
+            first: "That role is offline for this battle. Take its named", second: "gate to restore the ability, even at full crew.",
+        },
+        .Pulse => TipCard {
+            target: spot(w-168.0,h-61.0,282.0,80.0), icon: "snowflake", title: "Pulse ready",
+            first: "Press Space or click Pulse to freeze nearby threats.", second: "Distant formations still approach the combat zone.",
+        },
+        .Heavy => TipCard {
+            target: spot(cx+80.0,h-124.0,196.0,56.0), icon: "bolt.fill", title: "Heavy weapon ready",
+            first: "Press E or click the charged weapon to fire it.", second: "Save the blast for a crowd or a tough target.",
+        },
+        .Streak => TipCard {
+            target: spot(w-209.0,49.0,220.0,78.0), icon: "flame.fill", title: "Keep the streak alive",
+            first: "Every 20 kills in a row earns 5 extra salvage.", second: "Taking a hit or letting an alien through ends the streak.",
+        },
+        .Rock => TipCard {
+            target: hazard_target(g,c,.Obstacle), icon: "triangle.fill", title: "Rock on the road",
+            first: "Steer the entire squad clear. A collision shatters", second: "the rock and costs a shield or a soldier.",
+        },
+        .Shot => TipCard {
+            target: hazard_target(g,c,.Shot), icon: "scope", title: "Incoming fire",
+            first: "Move out of the line of fire. Take out a shooter", second: "during its wind-up to stop the next shot.",
+        },
+        .Debris => TipCard {
+            target: hazard_target(g,c,.Fall), icon: "exclamationmark.triangle.fill", title: "Watch the red circle",
+            first: "Move the whole squad outside the marked zone", second: "before the debris lands.",
+        },
+        .Breach => TipCard {
+            target: spot(222.0,144.0,409.0,108.0), icon: "exclamationmark.shield.fill", title: "An alien got through",
+            first: "Escapes break streaks and can drain Pulse, salvage", second: "or hull. This alert shows what you lost.",
+        },
+        .Escort => TipCard {
+            target: objective_box, icon: "shield.fill", title: "Protect the convoy",
+            first: "Stop aliens before they get past your squad.", second: "Each escape takes two points off the convoy hull.",
+        },
+        .Intercept => TipCard {
+            target: objective_box, icon: "scope", title: "Hold the front",
+            first: "Intercept enemies before they cross the line.", second: "Each breach costs two points of front integrity.",
+        },
+        .Siege => TipCard {
+            target: objective_box, icon: "shield.fill", title: "Defend the Relay",
+            first: "Protect all five lanes. A breach damages the Relay", second: "and can knock a defense offline.",
+        },
+        .Sabotage => TipCard {
+            target: objective_box, icon: "scope", title: "Destroy marked targets",
+            first: "Line up with the marked targets. Meet the quota", second: "shown here before you reach extraction.",
+        },
+        .Rescue => TipCard {
+            target: objective_box, icon: "cross.fill", title: "Rescue survivors",
+            first: "Steer through the green beacons to pick up survivors.", second: "Reach the rescue count and protect the convoy hull.",
+        },
+        .Boss => TipCard {
+            target: objective_box, icon: "scope", title: "Break the boss",
+            first: "Watch the health bar and dodge marked attacks.", second: "Watch for new patterns as its armour breaks.",
+        },
+        .Victory => TipCard {
+            target: spot(cx,cy+120.0,520.0,78.0), icon: "star.fill", title: "Bring the salvage home",
+            first: "Bonus goals earn stars. Head back to your colony", second: "to spend salvage or take on the next mission.",
+        },
+        .Defeat => TipCard {
+            target: spot(cx,cy+120.0,520.0,78.0), icon: "arrow.counterclockwise", title: "Regroup and retry",
+            first: "Check what went wrong. Retry the encounter or", second: "return to the colony to change your loadout.",
+        },
+        .Fort => TipCard {
+            target: spot(cx,cy-111.0,953.0,143.0), icon: "shield.fill", title: "Hold the Line",
+            first: "Pick a defense below, then click an empty lane.", second: "Spend credits on repairs or recruits between waves.",
+        },
+        .Bank => TipCard {
+            target: spot(cx-333.0,cy+256.0,284.0,73.0), icon: "shippingbox.fill", title: "Keep the haul or risk it",
+            first: "Extract to bank your salvage. Losing the next wave", second: "costs the haul. Survive eight waves to play endlessly.",
+        },
+        .Routes => TipCard {
+            target: spot(cx,cy-83.0,963.0,164.0), icon: "map.fill", title: "Choose an expedition",
+            first: "Compare risks, weather and perks. Your squad and", second: "upgrades carry forward along your chosen route.",
+        },
+        .Extract => TipCard {
+            target: spot(cx+334.0,cy+239.0,317.0,75.0), icon: "shippingbox.fill", title: "Know when to leave",
+            first: "Extract now to keep your salvage. Defeat costs the", second: "haul. Stage five banks it automatically.",
+        },
+        .Veteran => TipCard {
+            target: spot(cx,51.0,318.0,60.0), icon: "star.fill", title: "Take on Veteran",
+            first: "Switch to Veteran for faster waves and extra salvage.", second: "Your campaign stars stay on a separate record.",
+        },
+        .Summary => TipCard {
+            target: spot(247.0,cy+27.0,395.0,251.0), icon: "flag.fill", title: "Beyond the campaign",
+            first: "Replay for stars, try Veteran or take on endless waves.", second: "Expeditions offer a different route every run.",
+        },
+        .Relay => TipCard {
+            target: spot(w-198.0,cy-141.0,324.0,102.0), icon: "bolt.fill", title: "Power your network",
+            first: "The Relay stays here. Each occupied plot needs a", second: "side-by-side path back to it. Reactors add power.",
+        },
+        .Tune => TipCard {
+            target: spot(w-198.0,cy+197.0,321.0,59.0), icon: "gearshape.fill", title: "Tune a defense",
+            first: "Level four gives you a choice. Switch between", second: "heavy rounds and faster firing to suit the lane.",
+        },
+        .Defense => TipCard {
+            target: objective_box, icon: "shield.fill", title: "Guard every lane",
+            first: "Your defenses fire automatically. Stop escapes", second: "to protect the Relay and keep its guns online.",
+        },
+        .Capacity => TipCard {
+            target: gate_target(g,c), icon: "person.3.fill", title: "Room in the squad",
+            first: "You can bring 24 crew. Check the gate label for the", second: "actual gain. At MAX, pick the other side.",
+        },
+        .TrialGear => TipCard {
+            target: spot(cx+227.0,cy+259.0,207.0,75.0), icon: "lock.fill", title: "Preview locked gear",
+            first: "Try this selection in the Test range. Your saved kit", second: "stays equipped until you choose unlocked gear.",
+        },
+        .ExpeditionReport => TipCard {
+            target: spot(cx+112.0,cy+120.0,292.0,78.0), icon: "map.fill", title: "Between stages",
+            first: "Return to Expeditions to choose a perk and route", second: "or extract your haul. Your squad carries over.",
+        },
+        .DefenseReport => TipCard {
+            target: spot(cx+112.0,cy+120.0,292.0,78.0), icon: "shield.fill", title: "Between waves",
+            first: "Open Fortifications to repair, recruit or bank your", second: "haul. A boss arrives every fourth wave.",
+        },
+        .Advance => TipCard {
+            target: objective_box, icon: "flag.fill", title: "Reach the end of the road",
+            first: "Keep at least one soldier alive all the way to the", second: "Relay. Track your progress along this bar.",
+        },
+    }
+}
+
+priv fn fit_spot(c: Camera,a: Spotlight) -> Spotlight {
+    let w = std.num.min(c.width-16.0,a.w)
+    let h = std.num.min(c.height-16.0,a.h)
+    spot(bounded(a.x,w*0.5+8.0,c.width-w*0.5-8.0),bounded(a.y,h*0.5+8.0,c.height-h*0.5-8.0),w,h)
+}
+
+priv fn tip_origin(c: Camera,a: Spotlight) -> Point {
+    let above = a.y > c.height*0.5
+    let edge = if above { a.y-a.h*0.5-267.0 } else { a.y+a.h*0.5+37.0 }
+    Point { x: bounded(a.x-275.0,22.0,c.width-572.0),y:bounded(edge,22.0,c.height-252.0) }
+}
+
+priv fn spotlight(mut f: RenderFrame,a: Spotlight,p: Point,glow: f32) {
+    let x = a.x-a.w*0.5
+    let y = a.y-a.h*0.5
+    let w = f.cam.width
+    let h = f.cam.height
+    let ink: u32 = 0x020c1a
+    // Flat coverage at adjoining edges prevents light seams at fractional scales.
+    let mask: f32 = -6.0
+    rect(mut f,0.0,0.0,w,y,ink,0.66,mask)
+    rect(mut f,0.0,y+a.h,w,h-y-a.h,ink,0.66,mask)
+    rect(mut f,0.0,y,x,a.h,ink,0.66,mask)
+    rect(mut f,x+a.w,y,w-x-a.w,a.h,ink,0.66,mask)
+    let cyan: u32 = 0x6ef7ee
+    for d in [-1.0f32,1.0f32] {
+        let top = a.y+d*a.h*0.5
+        let side = a.x+d*a.w*0.5
+        rect(mut f,x,top-1.0,a.w,2.0,cyan,0.52,1.0)
+        rect(mut f,side-1.0,y,2.0,a.h,cyan,0.52,1.0)
+        for dx in [-1.0f32,1.0f32] {
+            let u = a.x+dx*a.w*0.5
+            rect(mut f,u-11.0-dx*9.5,top-1.5,22.0,3.0,cyan,1.0,1.5)
+            rect(mut f,u-1.5,top-9.0-d*7.5,3.0,18.0,cyan,1.0,1.5)
+        }
+    }
+    let above = a.y > h*0.5
+    let start = if above { p.y+230.0 } else { a.y+a.h*0.5 }
+    let end = if above { a.y-a.h*0.5 } else { p.y }
+    let line = bounded(a.x,p.x+22.0,p.x+528.0)
+    rect(mut f,line-1.0,start,2.0,end-start,cyan,0.94,1.0)
+    let dot = if above { end } else { start }
+    let r = 8.0+glow
+    rect(mut f,line-r,dot-r,r*2.0,r*2.0,cyan,0.22,r)
+    rect(mut f,line-4.0,dot-4.0,8.0,8.0,cyan,1.0,4.0)
+}
+
+priv fn draw_tutorial(mut f: RenderFrame,mut g: GameState,key: InputState) {
+    let t = g.tutorial
+    let item = lesson_card(g,f.cam)
+    let a = fit_spot(f.cam,item.target)
+    let p = tip_origin(f.cam,a)
+    let x = p.x
+    let y = p.y
+    let alpha = if g.save.quiet { 1.0 } else if t.closing { bounded(1.0-t.age/0.12,0.0,1.0) }
+        else { bounded(0.22+t.age*5.4,0.0,1.0) }
+    let start = f.panels.len()
+    let glow = if g.save.quiet { 0.0 } else { 2.0+2.0*std.f32.sin(t.age*4.2) }
+    spotlight(mut f,a,p,glow)
+    rect(mut f,x-1.0,y-1.0,552.0,232.0,0x4b8997,1.0,16.0)
+    rect(mut f,x,y,550.0,230.0,0x0b2032,1.0,15.0)
+    rect(mut f,x+22.0,y+19.0,47.0,47.0,0x183e4c,1.0,12.0)
+    label(mut f,x+45.0,y+42.0,item.icon,23.0,0x78faf2,5,1)
+    label(mut f,x+84.0,y+24.0,"QUICK TUTORIAL",13.0,0x74ede4,4,0)
+    label(mut f,x+83.0,y+51.0,item.title,27.0,0xffffff,2,0)
+    if g.screen == .Flight {
+        label(mut f,x+524.0,y+24.0,"Ⅱ  PAUSED",13.0,0xffce75,4,2)
+    }
+    label(mut f,x+24.0,y+96.0,item.first,18.0,0xe5f1ff,1,0)
+    label(mut f,x+24.0,y+122.0,item.second,18.0,0xe5f1ff,1,0)
+    rect(mut f,x+23.0,y+148.0,504.0,1.0,0x365064,1.0,0.0)
+    let ready = !t.closing && key.inactive == 0
+    f.hot = false
+    if ready && (key.back == 1 || key.forward == 1 || key.up == 1 || key.down == 1) {
+        g.tutorial.disable = !t.disable
+    }
+    let off = g.tutorial.disable
+    let over = inside(f,key,x+20.0,y+162.0,268.0,49.0)
+    let ok = inside(f,key,x+332.0,y+162.0,196.0,49.0)
+    f.hot = ready && (over || ok)
+    if off || over { rect(mut f,x+20.0,y+162.0,268.0,49.0,0x28516a,1.0,8.0) }
+    label(mut f,x+34.0,y+187.0,"Disable Quick Tutorials",17.0,if off || over { 0xffffff } else { 0xa7bfd3 },2,0)
+    rect(mut f,x+332.0,y+162.0,196.0,49.0,if ok { 0xffdc89 } else if off { 0x29495e } else { 0xffc156 },1.0,9.0)
+    label(mut f,x+430.0,y+187.0,"Got it    ↵",19.0,if off && !ok { 0xffffff } else { 0x0b2232 },2,1)
+    for i in start..f.panels.len() { f.panels[i].opacity *= alpha }
+    if !ready { return }
+    let disable = (over && key.clicked == 1) || (off && key.enter == 1)
+    if disable || (ok && key.clicked == 1) || (!off && key.enter == 1) {
+        if disable { g.save.tutorials = false }
+        else { g.save.lessons = g.save.lessons | lesson_bit(t.topic) }
+        g.tutorial.closing = true
+        g.tutorial.age = 0.0
+        g.dirty = true
+        g.cue = cue(6)
+    }
+}
+
+priv fn tutorial_switch(mut f: RenderFrame,key: InputState,x: f32,y: f32,w: f32,on: bool,chosen: bool,enabled: bool) -> bool {
+    let pressed = option_row(mut f,key,x,y,w,"Quick Tutorials","",chosen,enabled)
+    if !enabled { return false }
+    let accent: u32 = if on { 0x65efe0 } else { 0x839db2 }
+    label(mut f,x+w-77.0,y+21.0,if on { "ON" } else { "OFF" },14.0,accent,4,2)
+    rect(mut f,x+w-64.0,y+9.0,48.0,24.0,accent,1.0,12.0)
+    rect(mut f,x+w-(if on { 37.0 } else { 61.0 }),y+12.0,18.0,18.0,0x0c2437,1.0,9.0)
+    pressed || (chosen && (key.enter == 1 || (key.back == 1 && on) || (key.forward == 1 && !on)))
+}
+
+priv fn tutorial_settings(mut f: RenderFrame,mut g: GameState,key: InputState,x: f32,y: f32) {
+    let id = g.library.active
+    let on = g.save.tutorials
+    let subtitle = if id == 0 { "CREATE A COLONY TO USE TUTORIALS" }
+        else { "SLOT 0$id    /    ${completed_lessons(g.save)} OF $LESSON_COUNT TIPS COMPLETED" }
+    label(mut f,x,y+112.0,subtitle,14.0,0x83dcd9,4,0)
+    let toggle = tutorial_switch(mut f,key,x,y+133.0,500.0,on,g.focus == 6,id > 0)
+    let reset = option_row(mut f,key,x,y+183.0,500.0,"Reset Tutorials","›",g.focus == 7,id > 0)
+    if id == 0 { return }
+    label(mut f,x,y+248.0,"Resetting or switching back on replays all tips.",15.0,0xabc6d9,1,0)
+    if toggle {
+        set_tutorials(mut g,!on)
+    } else if reset || (g.focus == 7 && key.enter == 1) {
+        g.tutorial.reset_prompt = true
+        g.tutorial.reset_yes = false
+        g.cue = cue(6)
+    }
+}
+
+priv fn reset_dialog(mut f: RenderFrame,mut g: GameState,key: InputState) {
+    panel_back(mut f,658.0,285.0)
+    let x = f.cam.width*0.5-291.0
+    let y = f.cam.height*0.5
+    label(mut f,x,y-81.0,"Reset tutorials for slot 0${g.library.active}?",30.0,0xffffff,2,0)
+    label(mut f,x,y-25.0,"Tips will turn on and appear again as you play.",18.0,0xc2d7ea,1,0)
+    label(mut f,x,y+3.0,"Your colony and mission progress stay intact.",18.0,0xc2d7ea,1,0)
+    if key.back == 1 || key.forward == 1 || key.up == 1 || key.down == 1 {
+        g.tutorial.reset_yes = !g.tutorial.reset_yes
+    }
+    let yes = g.tutorial.reset_yes
+    if nav(mut f,key,x,y+44.0,272.0,"Cancel","xmark",!yes,true) {
+        g.tutorial.reset_prompt = false
+    } else if nav(mut f,key,x+297.0,y+44.0,285.0,"Reset","arrow.counterclockwise",yes,true) {
+        set_tutorials(mut g,true)
+    }
+}

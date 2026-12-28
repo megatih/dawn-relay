@@ -2,6 +2,8 @@ namespace relay
 
 @derive(std.Json)
 priv struct SaveData {
+    tutorials: bool = true
+    lessons: u64 = 0
     checkpoint: u64 = 0
     played: u64 = 0
     version: u32 = 3

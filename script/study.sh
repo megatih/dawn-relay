@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mode="${1:-still}"
 case "$mode" in
-    still|fall|flow|walk|live|review|clip|movie|tour|bench|worldbench|arrivalbench) ;;
+    still|fall|flow|tutorial|tutorialclip|walk|live|review|clip|movie|tour|bench|worldbench|arrivalbench) ;;
     *) echo "Unknown study mode. See docs/testing.md." >&2; exit 2 ;;
 esac
 if [[ $# -gt 2 || "${2:---build-only}" != --build-only ]]; then
@@ -54,7 +54,7 @@ else
     else
         echo 'priv const FALL: bool = false' >> "$out/main.blood"
     fi
-    if [[ "$mode" == movie || "$mode" == tour || "$mode" == clip ]]; then
+    if [[ "$mode" == movie || "$mode" == tour || "$mode" == clip || "$mode" == tutorialclip ]]; then
         echo 'priv const MOVIE: bool = true' >> "$out/main.blood"
         export RELAY_MOVIE=1
     else
@@ -62,7 +62,7 @@ else
         unset RELAY_MOVIE
     fi
     case "$mode" in
-        walk|live|review|clip)
+        walk|live|review|clip|tutorial|tutorialclip)
             sed '/^pub fn main()/,$d' script/flow.blood.in >> "$out/main.blood"
             cat script/player.blood.in >> "$out/main.blood"
             if [[ "$mode" == walk || "$mode" == live ]]; then
@@ -70,7 +70,11 @@ else
                 sed -n '/^priv fn frontier_pilot/,/^}/p' game/campaign/frontier_tests.blood >> "$out/main.blood"
                 cat "script/$mode.blood.in" >> "$out/main.blood"
             else
-                cat script/review.blood.in >> "$out/main.blood"
+                if [[ "$mode" == tutorial || "$mode" == tutorialclip ]]; then
+                    cat script/tutorial.blood.in >> "$out/main.blood"
+                else
+                    cat script/review.blood.in >> "$out/main.blood"
+                fi
             fi
             ;;
         flow|tour) cat script/flow.blood.in >> "$out/main.blood" ;;

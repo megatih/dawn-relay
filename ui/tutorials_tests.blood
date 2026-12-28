@@ -1,0 +1,300 @@
+namespace relay
+
+priv fn acknowledge_tip(mut g: GameState) {
+    let old = g.tutorial.topic
+    assert old != .None
+    menu_input(mut g,InputState { enter:1 })
+    assert learned(g.save,old) && g.dirty
+    menu_input(mut g,InputState { elapsed:0.16,enter:1 })
+    assert g.tutorial.topic == .None
+}
+
+test "quick tutorials start enabled on old colonies with no change to progress" {
+    for raw in [r#"{"version":1,"cleared":2,"salvage":70}"#,r#"{"version":2,"cleared":2,"salvage":70}"#,
+        r#"{"version":3,"cleared":2,"salvage":70}"#] {
+        let s = decode_save(raw).unwrap_or(SaveData {})
+        assert s.tutorials && s.lessons == 0 && s.cleared == 2 && s.salvage == 70
+    }
+}
+
+test "new game offers tutorials every time and cancel preserves the existing colony" {
+    provide { std.sys.MemFs } {
+        let g = launch("s")
+        let accept = InputState { enter:1 }
+        menu_input(mut g,accept)
+        assert g.library.new_tutorials
+        menu_input(mut g,InputState { up:1,enter:1 })
+        assert !g.library.new_tutorials && g.library.request == .None
+        menu_input(mut g,InputState { down:1,enter:1 })
+        store_changes(mut g,"s",1)?
+        assert g.screen == .Intro && !g.save.tutorials
+        menu_input(mut g,accept)
+        menu_input(mut g,accept)
+        assert g.screen == .Flight && g.tutorial.topic == .None
+        let loaded = launch("s")
+        assert !loaded.save.tutorials
+        pick_colony(mut loaded,true)
+        assert loaded.library.new_tutorials
+        menu_input(mut loaded,InputState { up:1,enter:1 })
+        assert loaded.screen == .Replace
+        menu_input(mut loaded,accept)
+        assert loaded.screen == .Slots && !read_save("s").tutorials
+    }
+}
+
+test "only acknowledged tutorials persist independently through load backup and restore" {
+    provide { std.sys.MemFs } {
+        let g = launch("home")
+        for i in 1..4 {
+            g.library.request = .Create
+            g.library.target = i
+            store_changes(mut g,"home",i)?
+            assert g.save.tutorials && g.save.lessons == 0
+            menu_input(mut g,InputState { enter:1 })
+            menu_input(mut g,InputState { enter:1 })
+            assert g.screen == .Colony && g.tutorial.topic == .Colony && g.save.lessons == 0
+            if i == 1 { acknowledge_tip(mut g) }
+            if i == 2 {
+                menu_input(mut g,InputState { forward:1,enter:1 })
+                assert !g.save.tutorials && g.save.lessons == 0
+            }
+            store_changes(mut g,"home",i+3)?
+        }
+        let loaded = launch("home")
+        assert loaded.save.tutorials && loaded.save.lessons == 0
+        assert !read_save("home/slot-2").tutorials
+        loaded.library.target = 1
+        loaded.library.request = .Load
+        store_changes(mut loaded,"home",12)?
+        menu_input(mut loaded,InputState {})
+        assert loaded.tutorial.topic == .None && learned(loaded.save,.Colony)
+        loaded.library.request = .Create
+        store_changes(mut loaded,"home",13)?
+        assert loaded.save.lessons == 0
+        loaded.library.request = .Restore
+        store_changes(mut loaded,"home",14)?
+        assert learned(loaded.save,.Colony)
+        write_save("home",loaded.save)?
+        std.sys.write_text("home/progress.json","corrupt")?
+        assert learned(read_save("home"),.Colony)
+    }
+}
+
+test "settings reset is deliberate and re-enabling starts over for this slot only" {
+    provide { std.sys.MemFs } {
+        let g = new_game(SaveData { cleared:8,salvage:81,lessons:7,checkpoint:3 })
+        g.screen = .Settings
+        let accept = InputState { enter:1 }
+        tap(mut g,1.777778,720.0,557.0)
+        assert g.save.tutorials && !g.dirty
+        g.library.active = 1
+        g.focus = 6
+        menu_input(mut g,accept)
+        assert !g.save.tutorials && g.save.lessons == 7
+        store_changes(mut g,"save",1)?
+        assert !read_save("save").tutorials
+        menu_input(mut g,accept)
+        assert g.save.tutorials && g.save.lessons == 0
+        g.save.lessons = 6
+        menu_input(mut g,InputState { down:1,enter:1 })
+        assert g.tutorial.reset_prompt
+        menu_input(mut g,InputState { pause:1 })
+        assert g.screen == .Settings && !g.tutorial.reset_prompt && g.save.lessons == 6
+        menu_input(mut g,accept)
+        menu_input(mut g,InputState { forward:1,enter:1 })
+        store_changes(mut g,"save",2)?
+        let s = read_save("save")
+        assert s.lessons == 0 && s.tutorials && s.salvage == 81 && s.cleared == 8 && s.checkpoint == 3
+    }
+}
+
+test "tutorial pauses the approach and absorbs clicks keys and focus loss until acknowledgement" {
+    let g = new_game(SaveData {})
+    g.library.active = 1
+    deploy(mut g)
+    g.remainder = 0.375
+    let key = InputState { elapsed:0.5,x:0.9,y:0.5,moved:1,clicked:1,heavy:1,pulse:1,priority:1 }
+    menu_input(mut g,key)
+    assert g.tutorial.topic == .Flight && g.battle.run_in == LEAD
+    menu_input(mut g,InputState { inactive:1,enter:1,elapsed:16.0 })
+    assert !g.tutorial.closing
+    menu_input(mut g,key)
+    acknowledge_tip(mut g)
+    assert g.screen == .Flight && g.battle.run_in == LEAD && g.remainder == 0.375
+    assert g.target == 0.0 && !g.pulse && !g.battle.priority
+    update(mut g,InputState { elapsed:1.0/60.0 })
+    assert g.battle.run_in == LEAD-1
+}
+
+test "tutorial uses current danger and never fires or moves a visible projectile" {
+    let g = new_game(SaveData { lessons:lesson_bit(.Flight) })
+    g.library.active = 1
+    deploy(mut g)
+    g.battle.run_in = 0
+    g.battle.tick = 360
+    g.battle.gate_z = -10.0
+    g.battle.heavy = 100
+    g.battle.charge = 100
+    g.battle.hazards.push(Hazard { x:0.0,z:-4.0,width:0.4,dz:0.2 })
+    falling_debris(mut g.battle)
+    assert battle_lesson(g) == .Debris
+    g.battle.hazards.truncate(1)
+    menu_input(mut g,InputState {})
+    assert g.tutorial.topic == .Gates
+    menu_input(mut g,InputState { elapsed:17.0,pulse:1,heavy:1,priority:1,moved:1,clicked:1,x:0.89,y:0.924 })
+    assert g.battle.charge == 100 && g.battle.heavy == 100 && !g.pulse && !g.battle.priority
+    assert g.battle.tick == 360 && g.battle.hazards[0].z == -4.0 && g.battle.gate_z == -10.0
+    acknowledge_tip(mut g)
+    assert battle_lesson(g) == .Shot
+    g.battle.hazards.clear()
+    assert battle_lesson(g) == .Pulse
+    g.battle.charge = 0
+    assert battle_lesson(g) == .Heavy
+}
+
+test "tutorial confirmation over a building cannot spend salvage or change screens" {
+    let g = new_game(SaveData { salvage:200,quiet:true })
+    g.library.active = 1
+    g.screen = .Facility
+    menu_input(mut g,InputState {})
+    assert g.tutorial.topic == .Facility
+    tap(mut g,1.777778,710.0,520.0)
+    assert g.save.salvage == 200 && g.save.barracks == 1
+    let c = camera(g,1.777778)
+    let a = fit_spot(c,lesson_card(g,c).target)
+    let p = tip_origin(c,a)
+    tap(mut g,1.777778,p.x+405.0,p.y+182.0)
+    menu_input(mut g,InputState { elapsed:0.01 })
+    assert g.screen == .Facility && learned(g.save,.Facility) && g.tutorial.topic == .None
+    assert g.save.salvage == 200 && g.save.barracks == 1
+}
+
+test "each lesson has a unique persistent bit and a panel clear of its visible subject" {
+    let all = [
+        Lesson.Colony,.Restart,.Upgrades,.Facility,.Build,.Manage,
+        .Inspect,.Armory,.Specialists,.Equipment,.Mastery,.Trial,
+        .Guide,.Flight,.Gates,.Boost,.Shields,.Recovery,
+        .Pulse,.Heavy,.Streak,.Rock,.Shot,.Debris,
+        .Breach,.Escort,.Intercept,.Siege,.Sabotage,.Rescue,
+        .Boss,.Victory,.Defeat,.Fort,.Bank,.Routes,
+        .Extract,.Veteran,.Summary,.Relay,.Tune,.Defense,
+        .Capacity,.TrialGear,.ExpeditionReport,.DefenseReport,.Advance,
+    ]
+    let g = new_game(SaveData {})
+    g.battle.gate_z = -16.0
+    assert all.len() == LESSON_COUNT
+    for topic in all {
+        assert !learned(g.save,topic)
+        g.save.lessons = g.save.lessons | lesson_bit(topic)
+        g.tutorial.topic = topic
+        for aspect in [1.25f32,1.666667,1.777778,2.4] {
+            let c = camera(g,aspect)
+            let tip = lesson_card(g,c)
+            let a = fit_spot(c,tip.target)
+            let p = tip_origin(c,a)
+            assert p.x >= 0.0 && p.y >= 0.0 && p.x+550.0 <= c.width && p.y+230.0 <= c.height
+            assert p.y+230.0 <= a.y-a.h*0.5 || p.y >= a.y+a.h*0.5
+            assert !tip.title.is_empty() && !tip.first.is_empty() && !tip.second.is_empty()
+        }
+    }
+    assert completed_lessons(g.save) == all.len()
+}
+
+test "squad spotlight includes every helmet and boot on narrow and wide roads" {
+    let g = new_game(SaveData {})
+    deploy(mut g)
+    for aspect in [1.25f32,1.666667,1.777778,2.4] {
+        for crew in 1..25 {
+            g.battle.crew = crew
+            for x in [-5.2f32,0.0,5.2] {
+                g.battle.x = x
+                g.battle.prev_x = x
+                let c = camera(g,aspect)
+                let a = fit_spot(c,squad_target(g,c))
+                let p = tip_origin(c,a)
+                assert p.y+230.0 <= a.y-a.h*0.5
+                for i in 0..crew {
+                    let pos = roster_position(g.battle,x,i)
+                    for y in [0.0f32,2.0] {
+                        let pt = project(c,pos.x,y,pos.z)
+                        assert magnitude(pt.x-a.x) < a.w*0.5 && magnitude(pt.y-a.y) < a.h*0.5
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "tutorial contexts follow the Armory, construction, defense and expedition state" {
+    let g = new_game(SaveData { cleared:9,salvage:900 })
+    g.library.active = 1
+    g.screen = .Build
+    assert menu_lesson(g) == .Build
+    assert construct(mut g.save,11,.Build,9)
+    assert menu_lesson(g) == .Manage
+    g.screen = .Loadout
+    assert menu_lesson(g) == .Armory
+    g.save.lessons = lesson_bit(.Armory)
+    g.audition.gun = 12
+    assert menu_lesson(g) == .TrialGear
+    g.tab = 2
+    assert menu_lesson(g) == .Specialists
+    g.tab = 3
+    assert menu_lesson(g) == .Equipment
+    g.screen = .Fort
+    prepare_fort(mut g.save)
+    assert menu_lesson(g) == .Fort
+    g.save.defense_run.cleared = 1
+    assert menu_lesson(g) == .Bank
+    g.screen = .Routes
+    assert menu_lesson(g) == .Routes
+    g.save.run.stage = 1
+    assert menu_lesson(g) == .Extract
+    g.screen = .Summary
+    assert menu_lesson(g) == .Summary
+}
+
+test "the first gate interrupts a cooldown only while still visible and a stale threat is discarded" {
+    let g = new_game(SaveData { lessons:lesson_bit(.Flight) })
+    g.library.active = 1
+    deploy(mut g)
+    g.battle.run_in = 0
+    g.battle.gate_z = -16.0
+    g.tutorial.screen = .Flight
+    g.tutorial.cooldown = 4.0
+    assert !tutorial_frame(mut g,InputState {})
+    g.battle.hazards.push(Hazard { x:0.0,z:-5.0,width:1.0,kind:.Obstacle })
+    g.tutorial.cooldown = 2.0
+    assert tutorial_frame(mut g,InputState {}) && g.tutorial.topic == .Gates
+    acknowledge_tip(mut g)
+    g.battle.hazards.clear()
+    g.tutorial.cooldown = 0.0
+    assert !tutorial_frame(mut g,InputState {}) && !learned(g.save,.Rock)
+}
+
+test "reset from pause changes no encounter state and a range trial keeps the checkpoint" {
+    let g = new_game(SaveData { tutorials:false,lessons:3,checkpoint:1 })
+    g.library.active = 1
+    deploy(mut g)
+    menu_input(mut g,InputState { pause:1 })
+    menu_input(mut g,InputState { down:1 })
+    menu_input(mut g,InputState { down:1,enter:1 })
+    assert g.screen == .Settings
+    tap(mut g,1.777778,720.0,609.0)
+    assert g.tutorial.reset_prompt
+    tap(mut g,1.777778,851.0,466.0)
+    assert g.save.tutorials && g.save.lessons == 0
+    menu_input(mut g,InputState { pause:1 })
+    assert g.screen == .Pause && g.save.checkpoint == 1
+    menu_input(mut g,InputState { enter:1 })
+    menu_input(mut g,InputState {})
+    assert g.tutorial.topic == .Flight && g.battle.run_in == LEAD
+    acknowledge_tip(mut g)
+    g.battle.range_mode = true
+    g.tutorial.cooldown = 0.0
+    menu_input(mut g,InputState {})
+    assert g.tutorial.topic == .Trial && g.save.checkpoint == 1
+    acknowledge_tip(mut g)
+    menu_input(mut g,InputState { pause:1 })
+    assert g.screen == .Loadout && g.save.checkpoint == 1
+}

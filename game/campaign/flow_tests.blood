@@ -16,6 +16,7 @@ test "title to fresh colony to pause settings and back without spending time or 
         let esc = InputState { pause:1 }
         menu_input(mut g,choose)
         assert g.screen == .Slots && g.library.creating
+        g.library.new_tutorials = false
         menu_input(mut g,choose)
         store_changes(mut g,"home",1)?
         assert g.screen == .Intro
@@ -91,6 +92,7 @@ test "all twenty five missions reach the finale in one colony with earned upgrad
     provide { std.sys.MemFs } {
         let g = launch("home")
         g.library.target = 1
+        g.library.new_tutorials = false
         g.library.request = .Create
         store_changes(mut g,"home",1)?
         menu_input(mut g,InputState { enter:1 })

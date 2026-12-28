@@ -34,6 +34,7 @@ priv struct Library {
     target: u64 = 0
     request: Request = .None
     preferences: bool = false
+    new_tutorials: bool = true
     creating: bool = false
     restoring: bool = false
     quit: bool = false
@@ -140,6 +141,7 @@ priv fn open_slot(mut g: GameState,dir: str,stamp: u64,id: u64,op: Request) need
             std.sys.Fs.write_atomic("$folder/$name.json",std.json.encode(read_save(folder)))?
         }
     }
+    if op == .Create { s.tutorials = g.library.new_tutorials }
     apply_preferences(mut s,preferences(g.save,id))
     s.played = stamp
     write_save(folder,s)?

@@ -55,20 +55,6 @@ priv fn battle_status(mut f: RenderFrame, b: Simulation) {
         color = 0xff9273
     } else if b.mission >= 5 && b.tick < 240 {
         msg = if b.hold { "Keep the relay intact" } else { mission_orders(b.mission,b.expedition) }
-    } else if b.mission == 0 && b.tick >= 1050 && b.tick < 1320 {
-        msg = "Space freezes threats at full charge"
-    } else if b.mission == 0 && b.tick >= 1330 && b.tick < 1590 {
-        msg = "Q switches targets   •   E fires a full heavy"
-    } else if b.mission == 1 && b.tick > 689 && b.tick < 955 {
-        msg = "Steer clear of red marks on the road"
-    } else if b.tick < 155 {
-        msg = "Steer with the pointer or A / D"
-    } else if b.tick < 397 {
-        msg = "Steer left or right to choose a gate"
-    } else if b.tick >= 515 && b.tick < 775 {
-        msg = if b.mission == 0 { "Shields absorb hits before crew" } else { "Every 20 kills in a row earns 5 salvage" }
-    } else if b.tick >= 775 && b.tick < 1045 {
-        msg = "Hits and escapes break your streak"
     }
     if !msg.is_empty() {
         rect(mut f, cx - 194.0, y - 22.0, 388.0, 44.0, 0x091529, 0.91, 9.0)

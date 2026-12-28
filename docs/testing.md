@@ -18,6 +18,8 @@ Each study prints its own fresh directory under `build/anatomy/`. Keep the windo
 
 A successful run writes `campaign.csv`, `frames.csv`, numbered PNGs and a `walk-*` folder with the earned checkpoints. Compare the results with the [4.3 campaign record](qa/campaign.csv). Allow about 500 MB per run.
 
+The walkthrough accepts Quick Tutorials using Return while holding the pilot’s simulation input. Run `RELAY_TUTORIALS=off ./script/study.sh walk` for the same route with tips switched off on New Game. Compare both `campaign.csv` and `frames.csv` for identical outcomes and simulation ticks.
+
 To play the closing sections and boss fights from the latest successful walk, run the following in the same checkout.
 
 ```sh
@@ -34,6 +36,7 @@ Run `./script/study.sh MODE` to build and launch a study. Append `--build-only` 
 | Mode | Output |
 | --- | --- |
 | `still`, `fall` | Model and combat stills, or five frames of each staged boss defeat |
+| `tutorial`, `tutorialclip` | Tutorial stills from New Game through advanced screens, or a 60 FPS preview of the first tips and gate encounter in the same raw format as `clip` |
 | `flow` | 33 interface, campaign and inspection views |
 | `review` | Armory trials, defense gun visibility, field guide and colony screens |
 | `clip`, `movie`, `tour` | Raw review, model or interface footage in `frames.bgra` and `mix.f32` at 1440 × 810, 60 FPS and 44.1 kHz stereo. Allow about 280 MB per second of footage. |

@@ -1,0 +1,285 @@
+namespace relay
+
+// Saved bits are permanent. Append new entries with unused indices.
+@derive(Copy, Eq)
+priv enum Lesson {
+    None,
+    Colony,
+    Restart,
+    Upgrades,
+    Facility,
+    Build,
+    Manage,
+    Inspect,
+    Armory,
+    Specialists,
+    Equipment,
+    Mastery,
+    Trial,
+    Guide,
+    Flight,
+    Gates,
+    Boost,
+    Shields,
+    Recovery,
+    Pulse,
+    Heavy,
+    Streak,
+    Rock,
+    Shot,
+    Debris,
+    Breach,
+    Escort,
+    Intercept,
+    Siege,
+    Sabotage,
+    Rescue,
+    Boss,
+    Victory,
+    Defeat,
+    Fort,
+    Bank,
+    Routes,
+    Extract,
+    Veteran,
+    Summary,
+    Relay,
+    Tune,
+    Defense,
+    Capacity,
+    TrialGear,
+    ExpeditionReport,
+    DefenseReport,
+    Advance,
+}
+
+priv const LESSON_COUNT: u64 = 47
+
+priv fn lesson_bit(topic: Lesson) -> u64 {
+    match topic {
+        .None => 0,
+        .Colony => cue(0),
+        .Restart => cue(1),
+        .Upgrades => cue(2),
+        .Facility => cue(3),
+        .Build => cue(4),
+        .Manage => cue(5),
+        .Inspect => cue(6),
+        .Armory => cue(7),
+        .Specialists => cue(8),
+        .Equipment => cue(9),
+        .Mastery => cue(10),
+        .Trial => cue(11),
+        .Guide => cue(12),
+        .Flight => cue(13),
+        .Gates => cue(14),
+        .Boost => cue(15),
+        .Shields => cue(16),
+        .Recovery => cue(17),
+        .Pulse => cue(18),
+        .Heavy => cue(19),
+        .Streak => cue(20),
+        .Rock => cue(21),
+        .Shot => cue(22),
+        .Debris => cue(23),
+        .Breach => cue(24),
+        .Escort => cue(25),
+        .Intercept => cue(26),
+        .Siege => cue(27),
+        .Sabotage => cue(28),
+        .Rescue => cue(29),
+        .Boss => cue(30),
+        .Victory => cue(31),
+        .Defeat => cue(32),
+        .Fort => cue(33),
+        .Bank => cue(34),
+        .Routes => cue(35),
+        .Extract => cue(36),
+        .Veteran => cue(37),
+        .Summary => cue(38),
+        .Relay => cue(39),
+        .Tune => cue(40),
+        .Defense => cue(41),
+        .Capacity => cue(42),
+        .TrialGear => cue(43),
+        .ExpeditionReport => cue(44),
+        .DefenseReport => cue(45),
+        .Advance => cue(46),
+    }
+}
+
+priv fn learned(s: SaveData, topic: Lesson) -> bool {
+    (s.lessons & lesson_bit(topic)) != 0
+}
+
+priv fn completed_lessons(s: SaveData) -> u64 {
+    let n: u64 = 0
+    for i in 0..LESSON_COUNT {
+        if (s.lessons & cue(i)) != 0 { n += 1 }
+    }
+    n
+}
+
+@derive(Copy)
+priv struct TutorialState {
+    topic: Lesson = .None
+    age: f32 = 0.0
+    closing: bool = false
+    disable: bool = false
+    cooldown: f32 = 0.0
+    screen: Screen = .Title
+    reset_prompt: bool = false
+    reset_yes: bool = false
+}
+
+priv fn set_tutorials(mut g: GameState, on: bool) {
+    if g.library.active == 0 { return }
+    g.save.tutorials = on
+    if on { g.save.lessons = 0 }
+    g.tutorial = TutorialState {}
+    g.dirty = true
+    g.cue = cue(6)
+}
+
+priv fn affordable_plot(s: SaveData) -> u64 {
+    for i in 0..plots(s) {
+        let k = site(s.grid,i)
+        if k == 0 || k == 12 { continue }
+        let l = plot_level(s,i)
+        if l < 4 && s.salvage >= cost(l) { return i }
+    }
+    25
+}
+
+priv fn menu_lesson(g: GameState) -> Lesson {
+    let s = g.save
+    match g.screen {
+        .Colony => {
+            if s.checkpoint > 0 && !learned(s,.Restart) { return .Restart }
+            if !learned(s,.Colony) && g.mission <= s.cleared { return .Colony }
+            if veteran_open(s,g.mission) && !learned(s,.Veteran) { return .Veteran }
+            if !learned(s,.Upgrades) && affordable_plot(s) < 25 { return .Upgrades }
+            .None
+        },
+        .Facility => .Facility,
+        .Inspect => if g.orbit.hidden { .None } else { .Inspect },
+        .Build => {
+            let k = site(s.grid,g.plot)
+            if k == 0 { return .Build }
+            if k == 12 { return .Relay }
+            if defense(k) && plot_level(s,g.plot) == 4 && !learned(s,.Tune) { return .Tune }
+            .Manage
+        },
+        .Loadout => {
+            if !learned(s,.Armory) { return .Armory }
+            if slot(g.audition,g.tab) != slot(s.kit,g.tab) && !learned(s,.TrialGear) { return .TrialGear }
+            if g.tab == 3 || g.tab == 5 { return .Equipment }
+            if g.tab != 0 { return .Specialists }
+            if s.mastery.len() > s.kit.gun && s.mastery[s.kit.gun] > 0 { return .Mastery }
+            .None
+        },
+        .Gallery => .Guide,
+        .Routes => if s.run.stage > 0 && s.run.route == 0 && !learned(s,.Extract) { .Extract } else { .Routes },
+        .Fort => if s.defense_run.cleared > 0 && !learned(s,.Bank) { .Bank } else { .Fort },
+        .Report => {
+            if g.battle.phase != .Won { return .Defeat }
+            if g.battle.hold { return .DefenseReport }
+            if g.battle.expedition && s.run.stage > 0 { return .ExpeditionReport }
+            if !g.battle.expedition { return .Victory }
+            .None
+        },
+        .Summary => .Summary,
+        _ => .None,
+    }
+}
+
+priv fn warnable(h: Hazard) -> bool {
+    if h.passed { return false }
+    if h.kind == .Fall { return h.warning > 0 }
+    h.z >= -15.0 && h.z < 1.0
+}
+
+priv fn battle_lesson(g: GameState) -> Lesson {
+    let b = g.battle
+    let s = g.save
+    if b.finale > 0 || b.phase != .Running { return .None }
+    if b.range_mode { return .Trial }
+    if !learned(s,.Flight) { return .Flight }
+    if b.run_in > 0 { return .None }
+    // Re-evaluate live objects instead of queueing tips for dangers that have passed.
+    let incoming = false
+    let rock = false
+    if !learned(s,.Debris) || !learned(s,.Rock) || !learned(s,.Shot) {
+        for h in b.hazards {
+            if !warnable(h) { continue }
+            if h.kind == .Fall && !learned(s,.Debris) { return .Debris }
+            if h.kind == .Obstacle { rock = true }
+            if h.kind == .Shot { incoming = true }
+        }
+    }
+    if b.gate_z >= -19.0 && b.gate_z < 0.0 {
+        if !learned(s,.Gates) { return .Gates }
+        if b.crew > 21 && (b.left == .Troops || b.right == .Troops) && !learned(s,.Capacity) { return .Capacity }
+    }
+    if rock && !learned(s,.Rock) { return .Rock }
+    if b.escape_ticks > 0 && !learned(s,.Breach) { return .Breach }
+    if b.boss_hp > 0 && !learned(s,.Boss) { return .Boss }
+    if incoming && !learned(s,.Shot) { return .Shot }
+    if !b.missing.is_empty() && !learned(s,.Recovery) { return .Recovery }
+    if b.hold {
+        if !learned(s,.Defense) { return .Defense }
+    } else if b.boss_hp == 0 {
+        let goal = match objective(b.mission) {
+            .Advance => Lesson.Advance,
+            .Escort => if b.mission == 16 { Lesson.Rescue } else { Lesson.Escort },
+            .Intercept => Lesson.Intercept,
+            .Sabotage => Lesson.Sabotage,
+            .Siege => Lesson.Siege,
+            .Boss => Lesson.None,
+        }
+        if goal != .None && (goal != .Advance || b.tick > 480) && !learned(s,goal) { return goal }
+    }
+    if b.charge == 100 && b.freeze == 0 && !learned(s,.Pulse) { return .Pulse }
+    if b.heavy == 100 && !learned(s,.Heavy) { return .Heavy }
+    if b.haste+b.blast+b.pierce+b.overdrive > 0 && !learned(s,.Boost) { return .Boost }
+    if b.shields > 0 && !learned(s,.Shields) { return .Shields }
+    if b.streak >= 20 && !learned(s,.Streak) { return .Streak }
+    .None
+}
+
+// The overlay owns the whole frame, including its opening and closing inputs.
+// The game clock and fractional simulation tick stay exactly where they were.
+priv fn tutorial_frame(mut g: GameState, key: InputState) -> bool {
+    if g.tutorial.topic != .None {
+        if key.inactive == 0 {
+            g.tutorial.age += key.elapsed
+            // Let the earned stars appear behind the report card.
+            if g.screen == .Report { g.report_time += key.elapsed }
+        }
+        if g.tutorial.closing && key.inactive == 0 && (g.save.quiet || g.tutorial.age >= 0.12) {
+            g.tutorial.topic = .None
+            g.tutorial.closing = false
+            g.tutorial.cooldown = if g.screen == .Flight { 5.0 } else { 1.6 }
+            g.consumed_skip = true
+        }
+        return true
+    }
+    if g.library.active == 0 || !g.save.tutorials || key.inactive == 1 || key.pause == 1 { return false }
+    let entered = g.screen != g.tutorial.screen
+    if entered {
+        g.tutorial.screen = g.screen
+        g.tutorial.cooldown = 0.0
+    }
+    g.tutorial.cooldown = std.num.max(0.0,g.tutorial.cooldown-key.elapsed)
+    let waiting = g.tutorial.cooldown > 0.0
+    if waiting && (g.screen != .Flight || g.tutorial.cooldown > 3.0) { return false }
+    let next = if g.screen == .Flight { battle_lesson(g) } else { menu_lesson(g) }
+    if next == .None || learned(g.save,next) { return false }
+    if waiting && next != .Debris && next != .Gates && next != .Breach { return false }
+    g.tutorial.topic = next
+    g.tutorial.disable = false
+    g.tutorial.age = 0.0
+    g.consumed_skip = true
+    g.fade = 0.0
+    true
+}

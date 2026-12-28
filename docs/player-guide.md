@@ -6,6 +6,14 @@
 
 Choose **New Game** and one of three slots. An occupied slot asks for confirmation and keeps the previous colony. **Load Game → Restore previous** swaps the two colonies. The save list shows the last play time in local time. Audio and display preferences apply across all slots.
 
+**Quick Tutorials** starts on for each new colony. Switch it off on the New Game screen before selecting a slot if you prefer to explore on your own. Older colonies also start with tutorials enabled. Each colony remembers its own choice and completed tips, including when you restore a previous colony.
+
+A short card highlights the relevant control or object the first time you encounter it. Combat and countdowns pause while you read. Click **Got it** or press Return to continue. Closing the game without acknowledging a tip leaves it available. Use **Disable Quick Tutorials** on any card to stop tips. Mission objectives and live danger alerts stay visible.
+
+![Quick Tutorial pausing First Light and highlighting the crew and damage gates](images/quick-tutorials.jpg)
+
+In **Settings**, check the slot number and completed tip count. Switching Quick Tutorials back on starts the tips over. **Reset Tutorials** asks for confirmation, enables tips and clears only that colony’s tutorial history. The title screen controls apply to the most recent colony. You can also change them from the colony or a paused battle.
+
 **Continue** opens the most recent colony. Quitting in battle saves a restart point for the mission, expedition stage or defense wave. Use **Restart** above the mission picker to start that encounter again. You can also change equipment or deploy elsewhere. A new deployment replaces the restart point. Field trials leave it alone.
 
 Use the pointer or Up, Down and Return for the main menu. Escape backs out, pauses combat or returns to the main menu from the colony. Left and Right change the mission in the colony and adjust the selected value in Settings. You can skip the intro, mission arrivals and finale with Return, Space, Escape or a click.
@@ -87,7 +95,7 @@ Use **Settings** to adjust music, effects, screen shake, particles and cursor si
 
 ## Building and replaying
 
-- **Campaign** has 25 missions in five chapters. The field guide lets you inspect 20 enemy types and five bosses. On Broken Convoy, steer into survivors as they pass. Destroy four marked targets on a sabotage mission or two on an expedition. A check beside the count means the requirement is met. The colony previews bonus stars once the opening tips and any interrupted mission prompt have cleared. Veteran scores are tracked separately.
+- **Campaign** has 25 missions in five chapters. The field guide lets you inspect 20 enemy types and five bosses. On Broken Convoy, steer into survivors as they pass. Destroy four marked targets on a sabotage mission or two on an expedition. A check beside the count means the requirement is met. The colony previews bonus stars whenever there is no interrupted mission prompt. Veteran scores are tracked separately.
 - **Construction** starts with 15 plots. Clear mission 3 to expand to 20 and mission 8 to reach 25. Keep a connected path to the Relay through the sides of occupied plots. Add reactors for power. Put an infirmary beside the Barracks for a bonus, or move a turret toward the top row for extra range. Level-four defenses can switch between heavy rounds and fast cycling. Scrapping a building returns 75% of its build and upgrade costs, rounded down.
 - **Hold the Line** opens after mission 1. Spend credits on five lanes, repair the colony and recruit between waves. A boss arrives every fourth wave. Extract after a win to bank your salvage, or survive eight waves and continue into endless defense. A loss costs your unbanked haul.
 - **Expeditions** open after mission 3. Choose routes, stack perks and decide when to extract. Stage five banks your haul automatically. Clearing mission 5 expands the perk pool from eight to sixteen and adds weather. Clearing mission 15 brings the final chapters into the route pool.

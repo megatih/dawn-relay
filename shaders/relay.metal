@@ -818,6 +818,9 @@ fragment float4 overlayFragment(Screen in [[stage_in]], constant Panel &p [[buff
         a*=edge*(.11+.89*side)*(.25+.75*in.uv.y);
     } else if(p.radius==-4.) {
         a*=1-smoothstep(442./837.,1.,in.uv.x);
+    } else if(p.radius==-6.) {
+        // Adjacent spotlight masks share raster edges with no alpha falloff.
+        return float4(rgb(p.color),a);
     } else if(p.radius<0) {
         a*=p.radius==-1 ? 1-in.uv.y : in.uv.y;
     } else {

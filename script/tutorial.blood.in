@@ -1,0 +1,70 @@
+// Native tutorial QA in an isolated study binary. Capture real controls and
+// an uninterrupted approach to the first gates with the modal in the middle.
+priv fn tip_shot(mut g: GameState) needs { Platform } {
+    update(mut g,InputState {})
+    update(mut g,InputState { elapsed:0.25 })
+    assert g.tutorial.topic != .None
+    show_player(mut g,InputState {})
+    player_input(mut g,InputState { enter:1 })
+    player_input(mut g,InputState { elapsed:0.15 })
+    assert g.tutorial.topic == .None
+}
+
+pub fn main() -> u8 {
+    provide { Platform,std.sys.Host } {
+        if Platform.open() != 0 { return 1 }
+        prepare_audio()
+        let g = new_game(SaveData {})
+        g.screen = .Title
+        g.focus = 1
+        let accept = InputState { enter:1 }
+        player_input(mut g,accept)
+        if !MOVIE { show_player(mut g,InputState {}) }
+        player_input(mut g,accept)
+        assert g.library.request == .Create && g.library.new_tutorials
+        let saved = try store_changes(mut g,"tutorial-slot",1)
+        assert !saved.is_err()
+        player_input(mut g,accept)
+        assert g.screen == .Colony
+        if MOVIE {
+            for i in 0..835 {
+                let key = InputState { elapsed:1.0/60.0 }
+                if g.tutorial.topic != .None && !g.tutorial.closing && g.tutorial.age >= 1.5 { key.enter = 1 }
+                if g.screen == .Colony && g.tutorial.topic == .None && learned(g.save,.Colony) { key.enter = 1 }
+                if learned(g.save,.Gates) { key.right = 1 }
+                update(mut g,key)
+                if i < 216 || i >= 624 { show_player(mut g,key) }
+            }
+            assert learned(g.save,.Colony) && learned(g.save,.Flight) && learned(g.save,.Gates) && g.battle.x > 0.0
+            return 0
+        }
+        tip_shot(mut g)
+        player_input(mut g,accept)
+        tip_shot(mut g)
+        for i in 0..600 {
+            update(mut g,InputState { elapsed:1.0/60.0 })
+            if g.tutorial.topic != .None { break }
+        }
+        assert g.tutorial.topic == .Gates
+        tip_shot(mut g)
+        player_input(mut g,InputState { pause:1 })
+        player_input(mut g,InputState { down:1 })
+        player_input(mut g,InputState { down:1,enter:1 })
+        assert g.screen == .Settings
+        show_player(mut g,InputState {})
+        click_at(mut g,742.0,610.0)
+        assert g.tutorial.reset_prompt
+        show_player(mut g,InputState {})
+        for screen in [Screen.Build,.Inspect,.Loadout,.Fort,.Routes,.Gallery,.Facility,.Summary] {
+            let scene = new_game(showcase())
+            scene.library.active = 1
+            scene.screen = screen
+            if screen == .Build { scene.plot = 7 }
+            if screen == .Fort { prepare_fort(mut scene.save) }
+            if screen == .Loadout { scene.audition = scene.save.kit }
+            if screen == .Summary { scene.save.cleared = 25 }
+            tip_shot(mut scene)
+        }
+    }
+    0
+}

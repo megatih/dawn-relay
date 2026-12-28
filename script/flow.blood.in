@@ -21,6 +21,7 @@ pub fn main() -> u8 {
             if MOVIE && n == 13 { break }
             let s = showcase()
             let g = new_game(if n == 2 || n == 3 { SaveData {} } else { s.clone() })
+            g.save.tutorials = false
             g.library.active = 1
             g.library.slots[0] = describe_slot(s,true)
             g.library.slots[1] = describe_slot(SaveData { cleared:5,salvage:110 },false)

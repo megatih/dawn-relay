@@ -4,7 +4,7 @@ test "a win is saved before arrival and each skip input stops on the report" {
     provide { std.sys.MemFs } {
         for key in [InputState { enter:1 },InputState { pause:1 },InputState { clicked:1,x:0.4,y:0.65 },
             InputState { pulse:1 },InputState { elapsed:1.0/60.0 }] {
-            let g = new_game(SaveData {})
+            let g = new_game(SaveData { tutorials:false })
             g.library.active = 1
             deploy(mut g)
             bookmark(mut g)

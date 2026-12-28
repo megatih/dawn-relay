@@ -1,0 +1,69 @@
+namespace relay
+
+// Boots are tracked in road space during stance. A change of formation
+// gets a new pair of anchors instead of dragging an old row across the deck.
+@derive(Copy)
+priv struct March {
+    phase: f32 = 0.0
+    travel: f32 = 0.0
+    pace: f32 = 0.0
+    formation: u64 = 0
+}
+
+priv fn march(mut b: Simulation,scroll: f32) {
+    let dx = formation_x(b.x,b.crew)-formation_x(b.prev_x,b.crew)
+    let distance = std.f32.sqrt(dx*dx+scroll*scroll)
+    let cycle: f32 = 1.32
+    let lead = 0.31/std.num.max(0.05,distance)
+    for i in 0..b.crew {
+        let pos = roster_position(b,b.x,i)
+        let m = b.gunners[i].march
+        let fresh = m.formation != b.crew
+        if fresh { m.phase = fract01(i.to_f32()*0.367) }
+        m.formation = b.crew
+        m.travel = distance/cycle
+        m.phase = fract01(m.phase+m.travel)
+        m.pace += (std.num.min(1.0,distance*21.0)-m.pace)*0.32
+        for j in 0..2 {
+            let d: f32 = if j == 0 { -1.0 } else { 1.0 }
+            let u = fract01(m.phase+j.to_f32()*0.5)
+            let hip = pos.x+d*0.139
+            let p = b.boots[2*i+j]
+            p.px = p.x
+            p.pz = p.z
+            p.before = p.lift
+            p.z += scroll
+            if fresh {
+                let offset = if u<0.48 { (u/0.48-0.5)*0.52 } else { 0.74-u }
+                let projection = cycle*offset/std.num.max(0.05,distance)
+                p.x = hip+dx*projection
+                p.z = pos.z-scroll*projection+if distance<0.0001 { d*0.079 } else { 0.0 }
+                p.px = p.x
+                p.pz = p.z
+                p.before = 0.0
+                p.swing = 0.0
+                p.lift = 0.0
+            } else if u<0.48 && distance>0.0001 {
+                let u1 = u/0.48
+                let remaining = std.num.max(0.001,1.0-p.swing)
+                let alpha = bounded((u1-p.swing)/remaining,0.0,1.0)
+                p.x += (hip+dx*lead-p.x)*alpha
+                p.z += (pos.z-scroll*lead-p.z)*alpha
+                p.lift = std.f32.sin(u1*3.141593)*0.186
+                p.swing = u1
+            } else {
+                if p.swing>0.0 && distance>0.0001 {
+                    let landing = (0.74-u)*cycle/std.num.max(0.05,distance)
+                    p.x = hip+dx*landing
+                    p.z = pos.z-scroll*landing
+                }
+                p.lift = std.num.max(0.0,p.lift-0.068)
+                p.swing = 0.0
+            }
+            p.x = bounded(p.x,std.num.max(hip-0.37,-DECK_EDGE+0.091),std.num.min(hip+0.37,DECK_EDGE-0.091))
+            p.z = bounded(p.z,pos.z-0.38,pos.z+0.38)
+            b.boots[2*i+j] = p
+        }
+        b.gunners[i].march = m
+    }
+}

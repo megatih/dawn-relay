@@ -1,0 +1,92 @@
+namespace relay
+
+@derive(Copy, std.Json)
+priv struct DefenseRun {
+    seed: u64 = 0
+    cleared: u64 = 0
+    recruits: u64 = 0
+    hull: u64 = 100
+    credits: u64 = 150
+    pot: u64 = 0
+    lanes: u64 = 0
+}
+
+priv fn fort_valid(r: DefenseRun) -> bool {
+    if r.recruits > 8 || r.seed > 2147483647 || r.cleared > 1000000 || r.hull > 100 || r.hull == 0 || r.lanes >> 15 != 0 ||
+        r.credits > 1000000000 || r.pot > 1000000000 { return false }
+    for i in 0..5 { if (r.lanes >> (3*i)) & 7 > 4 { return false } }
+    true
+}
+
+priv fn wave_map(r: DefenseRun) -> u64 {
+    let roll = r.seed + r.cleared * 3187
+    if r.cleared % 4 == 3 { 4 + (roll % 5) * 5 } else { if roll % 2 == 0 { 7 } else { 13 } }
+}
+
+priv fn prepare_fort(mut s: SaveData) {
+    if s.cleared == 0 || s.defense_run.seed != 0 { return }
+    s.defense_run = DefenseRun { seed: 1 + (s.serial * 7817 + 233) % 2147483646 }
+    s.serial = (s.serial+1) % 2147483647
+}
+
+priv fn install_trap(mut r: DefenseRun,lane: u64,kind: u64) -> bool {
+    if lane >= 5 || kind == 0 || kind > 4 || r.credits < kind*15 || r.seed == 0 { return false }
+    let old = trap_at(r.lanes,lane)
+    if old != 0 { return false }
+    r.credits -= kind*15
+    r.lanes += kind << (lane*3)
+    true
+}
+
+priv fn defend(mut g: GameState) {
+    let r = g.save.defense_run
+    if r.seed == 0 || g.save.cleared == 0 { return }
+    g.veteran = false
+    g.mission = wave_map(r)
+    deploy(mut g)
+    g.battle.hold = true
+    g.battle.wave = r.cleared+1
+    g.battle.seed = 1+(r.seed+r.cleared*7039)%2147483646
+    g.battle.integrity = r.hull
+    g.battle.lanes = r.lanes
+    g.battle.weather = g.battle.seed % 4
+    g.battle.risk = std.num.min(45,r.cleared)
+    g.battle.crew = std.num.min(24,g.battle.crew+r.recruits)
+    if g.battle.mounts.is_empty() {
+        for i in 0..25 { g.battle.mounts.push(Mount {}) }
+    }
+}
+
+priv fn fort_result(mut s: SaveData,b: Simulation) {
+    let r = s.defense_run
+    if r.seed == 0 || r.cleared+1 != b.wave || b.phase == .Running { return }
+    if b.phase == .Lost {
+        s.defense_run = DefenseRun {}
+        return
+    }
+    r.hull = b.integrity
+    r.cleared += 1
+    r.credits = std.num.min(1000000000,r.credits+110)
+    r.pot = std.num.min(1000000000,r.pot+85+15*b.wave+b.cargo+b.bounty)
+    r.lanes = b.lanes
+    s.best_wave = std.num.max(s.best_wave,r.cleared)
+    s.defense_run = r
+}
+
+priv fn extract_fort(mut s: SaveData) {
+    if s.defense_run.cleared == 0 { return }
+    s.salvage = std.num.min(1000000000,s.salvage+s.defense_run.pot)
+    s.defense_run = DefenseRun {}
+    if s.checkpoint == 52 { s.checkpoint = 0 }
+}
+
+priv fn remember(mut s: SaveData,b: Simulation) {
+    s.known = s.known | b.seen
+    if b.phase != .Won { return }
+    if s.mastery.len() < 14 {
+        s.mastery.reserve(14-s.mastery.len())
+        while s.mastery.len() < 14 { s.mastery.push(0) }
+    }
+    let i = b.kit.gun
+    s.mastery[i] = std.num.min(1000000000,s.mastery[i]+b.kills)
+}

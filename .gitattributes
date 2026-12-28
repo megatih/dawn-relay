@@ -1,0 +1,14 @@
+* text=auto
+*.blood text eol=lf
+*.blood.in text eol=lf
+*.sh text eol=lf
+*.metal text eol=lf
+*.inc text eol=lf
+*.m text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.icns binary
+*.bin binary
+*.m4a binary
+*.jpg binary
+*.png binary

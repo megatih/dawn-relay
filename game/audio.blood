@@ -1,0 +1,209 @@
+namespace relay
+
+// Voices are mixed independently by the host. Short transients leave room for the
+// next volley. The longer pickup envelopes ring across several volleys.
+priv fn samples(i: u64) -> u64 {
+    if i >= 96 { return 38808 }
+    if i >= 64 {
+        return match i { 72 | 73 => 34100, 68 | 69 | 70 | 71 | 74 => 14600, 75 | 76 => 66150, _ => 4900 }
+    }
+    if i >= 54 { return 32400 }
+    if i >= 43 { return 6690 }
+    if i >= 39 { return 29500 }
+    if i >= 27 { return 6400 }
+    if i >= 7 && i <= 21 { return 29400 }
+    match i {
+        0 | 5 => 52000,
+        1 => 5800,
+        4 | 26 => 31600,
+        6 => 2600,
+        22 => 8300,
+        _ => 15900,
+    }
+}
+
+priv fn chime(t: f32, base: f32, sign: f32, shimmer: f32) -> f32 {
+    let out: f32 = 0.0
+    for k in 0..4 {
+        let age = t - 0.113 * k.to_f32()
+        if age < 0.0 { continue }
+        let ratio: f32 = match k { 0 => 1.0, 1 => 1.25, 2 => 1.5, _ => 2.0 }
+        let a = age * base * if sign > 0.0 { ratio } else { 2.0 / ratio }
+        let env = bounded(age * 90.0, 0.0, 1.0) * (1.0 - age) * (1.0 - age)
+        out += env * (std.f32.sin(a) + shimmer * std.f32.sin(a * 2.006)) * 0.22
+    }
+    out
+}
+
+// A D-A-D answer to the score. The high bell lands as the insignia
+// locks, with a different overtone profile for each reward.
+priv fn upgrade_chord(k: u64,t: f32) -> f32 {
+    let time = t*0.88
+    let bass = std.f32.sin(6.283185*time*(73.416+29.0*std.f32.exp(-time*26.0)))
+    let out = bass*0.23*std.f32.exp(-time*12.0)
+    let shine = 0.10+0.024*k.to_f32()
+    for j in 0..3 {
+        let age = time-[0.0f32,0.094,0.194][j]
+        if age<0.0 { continue }
+        let pitch = [293.665f32,440.0,587.33][j]
+        let phase = age*6.283185*pitch
+        let env = bounded(age*180.0,0.0,1.0)*std.f32.exp(-age*4.34)
+        let glass = std.f32.sin(phase)+shine*std.f32.sin(phase*2.006)+0.09*std.f32.sin(phase*(3.0+shine))
+        let strings = std.f32.sin(phase*0.498)+std.f32.sin(phase*0.502)
+        out += env*(0.27*glass+0.095*strings)
+    }
+    out
+}
+
+priv fn voice(i: u64, a: f32, t: f32, noise: f32, rumble: f32) -> f32 {
+    if i>=96 { return upgrade_chord(i-96,t) }
+    let tail = 1.0 - t
+    let attack = tail * tail * tail * tail
+    if i >= 64 {
+        let thump = std.f32.sin(a * (54.0 + 95.0 * attack))
+        let snap = (0.46 * noise + 0.29 * thump) * attack
+        match i {
+            64 => return 0.56 * snap + rumble * 0.21 * tail,
+            65 => return (snap + rumble * 0.73) * tail,
+            66 => return (0.51 * snap + 0.11 * std.f32.sin(a * 102.0)) * tail,
+            67 => return (0.77 * snap + 0.14 * std.f32.sin(a * 339.0)) * tail,
+            68 => return snap + 0.25 * std.f32.sin(a * (1498.0 - 615.0 * t)) * attack + 0.22 * thump,
+            69 => return 0.23 * std.f32.sin(a * 810.0 + 3.7 * std.f32.sin(a * 118.0)) * attack + 0.26 * noise * attack,
+            70 => return 0.33 * thump + 0.18 * std.f32.sin(a * (320.0 - 145.0 * t)) * tail + 0.21 * rumble,
+            71 => return (0.31 * noise + 0.49 * rumble) * tail + thump * 0.3 * attack,
+            72 | 73 => {
+                let shock = std.f32.sin(a * (if i == 72 { 65.0 } else { 41.0 }) * (1.0 + 0.83 * attack))
+                let crackle = std.f32.sin(a * 8.0) * noise * 0.15 * tail
+                return shock * 0.31 * tail + 0.61 * rumble + 0.48 * snap + crackle
+            },
+            74 => return std.f32.sin(a * (460.0 + t * 786.0)) * 0.31 * tail,
+            75 => return (rumble + 0.23 * noise) * std.f32.sin(t * 3.14159) * 0.16,
+            _ => return (std.f32.sin(a * 49.0) * 0.08 + 0.16 * rumble) * std.f32.sin(t * 3.14159),
+        }
+    }
+    if i == 63 {
+        let sub = std.f32.sin(a*(55.0+78.0*attack))*0.55*attack
+        let siren = std.f32.sin(a*(431.0-112.0*t))+0.38*std.f32.sin(a*(647.0-168.0*t))
+        return sub+0.26*rumble*attack+0.23*siren*bounded(12.0*t,0.0,1.0)*tail
+    }
+    if i >= 54 {
+        let note = 197.0 + (i - 54).to_f32() * 22.0
+        return (std.f32.sin(a * note) + 0.45 * std.f32.sin(a * note * 1.501)) * 0.19 * bounded(8.0 * t, 0.0, 1.0)
+    }
+    if i >= 50 {
+        let dt = t - 0.29
+        if dt <= 0.0 { return 0.0 }
+        let rate = 124.0 + (i - 50).to_f32() * 29.0
+        return (0.18 * std.f32.sin(dt * rate) + rumble * 0.43) * bounded(dt * 75.0, 0.0, 1.0) * tail
+    }
+    if i >= 43 {
+        let power = (i - 43).to_f32()
+        let coil = std.f32.sin(a * (840.0 + power * 64.0 - t * 408.0) + 2.7 * std.f32.sin(a * 63.0))
+        return 0.18 * coil * tail + 0.21 * std.f32.sin(a * (94.0 - power * 4.0)) * attack
+    }
+    if i >= 39 || i == 4 {
+        let pitch: f32 = if i == 4 { 92.0 } else { 112.0 + 16.0 * (i - 39).to_f32() }
+        return 0.36 * std.f32.sin(a * (pitch + 190.0 * tail * tail)) +
+            0.21 * std.f32.sin(a * pitch * 0.5) + 0.49 * rumble * attack
+    }
+    if i >= 33 {
+        // Staggered low percussion and reflections from additional rows of rifles.
+        let out: f32 = 0.0
+        for k in 0..=(i - 33) {
+            let dt = t - k.to_f32() * 0.094
+            if dt > 0.0 {
+                let env = (1.0 - dt) * (1.0 - dt) * bounded(dt * 105.0, 0.0, 1.0)
+                out += (0.123 * std.f32.sin(dt * (81.0 - dt * 26.0 + k.to_f32() * 7.0)) + 0.16 * rumble) * env
+            }
+        }
+        return out
+    }
+    if i >= 27 {
+        let tier = (i - 27).to_f32()
+        let path = a * (510.0 + tier * 67.0 - t * 235.0)
+        return (0.18 * noise + 0.22 * std.f32.sin(path)) * attack +
+            (0.14 + tier * 0.026) * std.f32.sin(a * (133.0 - tier * 9.0 + tail * 88.0)) * tail +
+            tier * 0.019 * std.f32.sin(path * 1.506) * tail
+    }
+    if i >= 7 && i <= 21 {
+        let tier = ((i - 7) % 4).to_f32()
+        let base: f32 = if i < 11 { 715.0 } else if i < 15 { 1160.0 } else if i < 19 { 1530.0 } else { 1990.0 }
+        let pitch = base * (1.0 + tier * 0.102)
+        let shine: f32 = if i < 11 { 0.09 } else if i < 15 { 0.36 } else { 0.57 }
+        let body = if i < 11 { std.f32.sin(a * 122.0) * 0.26 + rumble * 0.46 }
+            else if i < 15 { std.f32.sin(a * (145.0 + t * 391.0)) * 0.37 }
+            else { std.f32.sin(a * (580.0 + t * 300.0)) * 0.21 }
+        let resonance = std.f32.sin(a * 98.0) + std.f32.sin(a * 147.0)
+        let swell = bounded(t * 11.0, 0.0, 1.0) * tail
+        let chord = chime(t, pitch, 1.0, shine)
+        return chord + body * attack + 0.12 * resonance * swell +
+            0.13 * std.f32.sin(t * pitch * 0.749) * swell
+    }
+    match i {
+        0 => chime(t, 1140.0, -1.0, 0.12) + std.f32.sin(a * (83.0 - t * 25.0)) * 0.28,
+        1 => (rumble * 0.54 + noise * 0.19 + std.f32.sin(a * (179.0 - t * 73.0)) * 0.17) * attack,
+        5 => chime(t, 2460.0, 1.0, 0.33) + chime(t, 1230.0, 1.0, 0.15),
+        6 => std.f32.sin(a * 856.0) * tail * 0.26,
+        22 => std.f32.sin(a * (396.0 - t * 152.0)) * 0.19 * tail,
+        23 => (noise * 0.33 + std.f32.sin(a * (1310.0 - t * 609.0)) * 0.29) * tail + rumble * 0.32,
+        24 => std.f32.sin(a * 597.0 + 3.0 * std.f32.sin(a * 132.0) * tail) * 0.38 + noise * 0.22 * attack,
+        26 => (0.29 * std.f32.sin(a * 62.0) + 0.24 * std.f32.sin(a * 69.0) + rumble * 0.55) * tail,
+        _ => 0.51 * rumble + noise * attack * 0.32 + 0.34 * std.f32.sin(a * (133.0 - t * 58.0)) +
+            if i == 25 { 0.28 * std.f32.sin(a * 384.0) } else { 0.0 },
+    }
+}
+
+priv fn prepare_audio() needs { Platform } {
+    for i in 0..105 {
+        if i>=77 && i<96 { continue }
+        let n = samples(i)
+        // Interleaved stereo at 44.1 kHz, copied once before the mixer starts.
+        let pcm = Vec.with_capacity<f32>(n * 2)
+        let seed = 127 + i
+        let low: f32 = 0.0
+        let delay = Vec.filled<f32>(691, 0.0)
+        for j in 0..n {
+            let t = j.to_f32() / n.to_f32()
+            let a = j.to_f32() * 0.00014247586
+            let noise = rand_step(mut seed) * 2.0 - 1.0
+            low += (noise - low) * 0.15
+            let sample = voice(i, a, t, noise, low)
+            let env = (1.0 - t) * bounded(j.to_f32() / 32.0, 0.0, 1.0)
+            let echo = delay[j % 691]
+            delay[j % 691] = sample
+            for channel in 0..2 {
+                let mix = if channel == 0 { sample } else { sample * 0.76 + echo * 0.24 }
+                pcm.push(bounded(mix * env, -1.0, 1.0) * (24200.0 / 32768.0))
+            }
+        }
+        Platform.sound(i, pcm.view_of())
+    }
+}
+
+priv fn score_state(mut g: GameState, dt: f32) {
+    let b = g.battle
+    let target: f32 = 0.0
+    if g.screen == .Flight {
+        let threat: f32 = 0.0
+        for e in b.foes {
+            threat += if e.z > -7.0 { 0.13 } else { 0.037 }
+        }
+        target = bounded(threat+b.hazards.len().to_f32()*0.052,0.16,0.82)
+        if b.boss_hp > 0 || b.finale > 0 {
+            g.suite = 5
+            target = if b.boss_hp < boss_health(b)/2 { 1.0 } else { 0.77 }
+        } else if b.crew <= 2 && b.shields == 0 {
+            g.suite = 6
+            target = 0.96
+        } else if g.intensity > (if g.suite == 4 { 0.42 } else { 0.6 }) {
+            g.suite = 4
+        } else if g.intensity > (if g.suite == 3 { 0.20 } else { 0.26 }) || b.tick > 600 {
+            g.suite = 3
+        } else { g.suite = 2 }
+    } else if g.screen == .Report || g.screen == .Arrival { g.suite = if b.phase == .Won { 7 } else { 6 } }
+    else if paused_view(g) { g.suite = 2 }
+    else if g.screen == .Ending || g.screen == .Summary { g.suite = 7 }
+    else if g.screen == .Colony || title_view(g) { g.suite = 0 }
+    else { g.suite = 1 }
+    g.intensity += (target-g.intensity)*bounded(dt*1.68,0.0,1.0)
+}

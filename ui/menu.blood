@@ -1,0 +1,339 @@
+namespace relay
+
+priv fn title_view(g: GameState) -> bool {
+    g.screen == .Title || g.screen == .Slots || g.screen == .Replace || g.screen == .Credits ||
+        g.screen == .Ending || g.screen == .Intro || g.screen == .Summary ||
+        ((g.screen == .Guide || g.screen == .Settings) && g.parent == .Title)
+}
+
+priv fn paused_view(g: GameState) -> bool {
+    g.screen == .Pause || g.screen == .ConfirmLeave ||
+        ((g.screen == .Guide || g.screen == .Settings) && g.parent == .Pause)
+}
+
+priv fn enter_menu(mut g: GameState,dest: Screen) {
+    if dest == .Colony && (g.battle.hold || g.battle.expedition) && (g.screen == .ConfirmLeave || g.screen == .Report) {
+        g.mission = std.num.min(24,g.save.cleared)
+    }
+    g.screen = dest
+    g.focus = if dest == .Title && g.library.active == 0 { 1 } else { 0 }
+    g.cue = cue(6)
+}
+
+priv fn menu_keys(mut g: GameState,key: InputState,count: u64) {
+    if g.focus >= count { g.focus = 0 }
+    if key.up == 1 { g.focus = (g.focus+count-1)%count }
+    if key.down == 1 { g.focus = (g.focus+1)%count }
+}
+
+priv fn nav(mut f: RenderFrame,key: InputState,x: f32,y: f32,w: f32,name: str,icon: str,focus: bool,on: bool) -> bool {
+    let hover = on && inside(f,key,x,y,w,49.0)
+    if hover { f.hot = true }
+    let active = focus && on
+    let tint: u32 = if active { 0x0c1c2d } else if on { 0xf3faff } else { 0x758fa9 }
+    if active || hover {
+        rect(mut f,x,y,w,49.0,if active { 0xffc358 } else { 0x265275 },0.99,8.0)
+    }
+    label(mut f,x+27.0,y+24.0,icon,18.0,if active || !on { tint } else { 0x81e6ef },5,1)
+    label(mut f,x+57.0,y+24.0,name,21.0,tint,2,0)
+    if active || hover { label(mut f,x+w-26.0,y+24.0,"chevron.right",15.0,tint,5,1) }
+    (hover && key.clicked == 1) || (active && key.enter == 1)
+}
+
+priv fn shade_left(mut f: RenderFrame) {
+    rect(mut f,0.0,0.0,837.0,f.cam.height,0x041120,0.91,-4.0)
+    rect(mut f,0.0,f.cam.height-156.0,f.cam.width,156.0,0x061322,0.95,-2.0)
+}
+
+priv fn pick_colony(mut g: GameState,creating: bool) {
+    g.parent = g.screen
+    g.library.creating = creating
+    g.library.restoring = false
+    enter_menu(mut g,.Slots)
+    for i in 0..3 {
+        let slot = g.library.slots[i]
+        if !slot.damaged && creating != slot.used {
+            g.focus = i
+            return
+        }
+    }
+}
+
+priv fn main_menu(mut f: RenderFrame,mut g: GameState,key: InputState) {
+    shade_left(mut f)
+    let top = f.cam.height*0.5-338.0
+    let id = g.library.active
+    let any = id > 0
+    let recover = g.library.slots[0].archive || g.library.slots[1].archive || g.library.slots[2].archive
+    label(mut f,79.0,top+15.0,"sun.horizon.fill",27.0,0xffc358,5,1)
+    label(mut f,112.0,top+15.0,"FRONTIER AEROSPACE    /    4.3",14.0,0x87e9ee,4,0)
+    label(mut f,56.0,top+86.0,"DAWN",69.0,0xffffff,3,0)
+    label(mut f,254.0,top+86.0,"RELAY",69.0,0xffc358,3,0)
+    let sub = if any { "SLOT 0$id    /    ${g.save.cleared} OF 25 RELAYS ONLINE" } else { "25 RELAYS    /    5 CHAPTERS" }
+    label(mut f,63.0,top+151.0,sub,15.0,0xd8e9fa,4,0)
+    let names = ["Continue","New Game","Load Game","How to Play","Settings","Credits","Quit"]
+    let icons = ["play.fill","plus","folder.fill","book.fill","gearshape.fill","person.2.fill","power"]
+    menu_keys(mut g,key,7)
+    if !any && (g.focus == 0 || (g.focus == 2 && !recover)) {
+        g.focus = if key.up == 1 { if g.focus == 0 { 6 } else { 1 } } else { if g.focus == 0 { 1 } else { 3 } }
+    }
+    for i in 0..7 {
+        let y = top+188.0+56.0*i.to_f32()+if i >= 3 { 19.0 } else { 0.0 }
+        if nav(mut f,key,57.0,y,366.0,names[i],icons[i],g.focus == i,any || (i != 0 && (i != 2 || recover))) {
+            g.parent = .Title
+            match i {
+                0 => {
+                    g.library.target = id
+                    g.library.request = .Load
+                },
+                1 => pick_colony(mut g,true),
+                2 => pick_colony(mut g,false),
+                3 => enter_menu(mut g,.Guide),
+                4 => enter_menu(mut g,.Settings),
+                5 => enter_menu(mut g,.Credits),
+                _ => g.library.request = .Quit,
+            }
+            return
+        }
+    }
+    label(mut f,64.0,top+651.0,"Arrow keys to choose    •    Return to select",16.0,0xb7ccde,1,0)
+    label(mut f,f.cam.width-48.0,f.cam.height-45.0,"OUTPOST  01     /     DAWN BASIN",14.0,0xffdfa4,4,2)
+}
+
+priv fn panel_back(mut f: RenderFrame,w: f32,h: f32) {
+    let cx = f.cam.width*0.5
+    let cy = f.cam.height*0.5
+    rect(mut f,0.0,0.0,f.cam.width,f.cam.height,0x041121,0.62,0.0)
+    rect(mut f,cx-w*0.5-1.0,cy-h*0.5-1.0,w+2.0,h+2.0,0x52708a,1.0,18.0)
+    rect(mut f,cx-w*0.5,cy-h*0.5,w,h,0x0d2134,0.99,17.0)
+}
+
+priv fn digits(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+priv fn saved_when(s: Slot) -> str {
+    let d = s.played
+    if s.recovered { return "Backup available" }
+    if d == 0 { return "Existing colony" }
+    "${d/100000000}-${digits(d/1000000%100)}-${digits(d/10000%100)}  ${digits(d/100%100)}:${digits(d%100)}"
+}
+
+priv fn slot_menu(mut f: RenderFrame,mut g: GameState,key: InputState) {
+    panel_back(mut f,786.0,588.0)
+    let x = f.cam.width*0.5-352.0
+    let y = f.cam.height*0.5-245.0
+    let create = g.library.creating
+    label(mut f,x,y,if create { "New Game" } else { "Load Game" },38.0,0xffffff,2,0)
+    label(mut f,x,y+47.0,if create { "Choose a slot. Replacing an existing colony requires confirmation." } else { "Choose a colony to return to its command center." },18.0,0xbed6e7,1,0)
+    menu_keys(mut g,key,4)
+    for i in 0..3 {
+        let id = i+1
+        let s = g.library.slots[i]
+        let at = y+88.0+i.to_f32()*108.0
+        let live = !s.damaged && (create || s.used)
+        let over = inside(f,key,x,at,704.0,95.0)
+        if over && live { f.hot = true }
+        let active = g.focus == i
+        let color: u32 = if active { 0xffc054 } else if over { 0x70e5ee } else { 0x527089 }
+        rect(mut f,x,at,704.0,95.0,color,1.0,10.0)
+        rect(mut f,x+2.0,at+2.0,700.0,91.0,if over { 0x203e59 } else { 0x142d43 },1.0,9.0)
+        label(mut f,x+38.0,at+47.0,"0$id",28.0,color,4,1)
+        let title = if s.damaged { "Unreadable save" } else if !s.used { "Empty slot" }
+            else if s.cleared == 25 { "Frontier secured" } else { chapter(s.cleared) }
+        label(mut f,x+81.0,at+29.0,title,21.0,if live { 0xffffff } else { 0x92a8bf },2,0)
+        let note = if s.used { "${s.cleared}/25 missions   •   ${s.built} buildings   •   ${s.salvage} salvage" }
+            else if s.damaged { "Protected save. Check the save folder." } else if create { "Start a new colony here" } else { "Choose New Game to begin" }
+        label(mut f,x+81.0,at+63.0,note,16.0,0xbbd2e1,1,0)
+        if s.used { label(mut f,x+682.0,at+29.0,saved_when(s),14.0,0x96e8ea,4,2) }
+        let undo = !create && s.archive
+        let restore = undo && inside(f,key,x+526.0,at+45.0,163.0,41.0)
+        if undo {
+            label(mut f,x+682.0,at+64.0,"Restore previous",16.0,if restore { 0xffffff } else { 0xffbf58 },2,2)
+        }
+        if (over && key.clicked == 1) || (active && (key.enter == 1 || (undo && key.back == 1))) {
+            g.library.target = id
+            g.library.restoring = restore && key.clicked == 1 || undo && key.back == 1
+            if g.library.restoring || (create && s.used) { enter_menu(mut g,.Replace) }
+            else if live { g.library.request = if create { .Create } else { .Load } }
+            return
+        }
+    }
+    if nav(mut f,key,x,y+429.0,218.0,"Back","chevron.left",g.focus == 3,true) { enter_menu(mut g,g.parent) }
+    label(mut f,x+702.0,y+454.0,if create { "Progress saves automatically" } else { "Left arrow restores a previous colony" },15.0,0x90b1c6,1,2)
+}
+
+priv fn confirm_menu(mut f: RenderFrame,mut g: GameState,key: InputState) {
+    panel_back(mut f,658.0,285.0)
+    let x = f.cam.width*0.5-291.0
+    let y = f.cam.height*0.5
+    let slot = g.screen == .Replace
+    let id = g.library.target
+    let action = if slot { if g.library.restoring { "Restore" } else { "Replace" } }
+        else { match g.leave { 1 => "Restart", 4 => "Colony", 5 => "Main Menu", _ => "Quit" } }
+    let title = if slot { "$action slot 0$id?" } else if g.leave == 1 { "Restart this encounter?" } else { "Leave the battle?" }
+    let note = if slot { "The current colony will be kept under Load Game." }
+        else if g.leave == 1 { "Your attempt will reset. Gear and difficulty stay the same." }
+        else { "Continue returns to your colony with a restart option." }
+    label(mut f,x,y-81.0,title,32.0,0xffffff,2,0)
+    label(mut f,x,y-22.0,note,17.0,0xc2d7ea,1,0)
+    if key.back == 1 || key.forward == 1 || key.down == 1 || key.up == 1 { g.focus = 1-g.focus }
+    if nav(mut f,key,x,y+44.0,272.0,"Cancel","xmark",g.focus == 0,true) {
+        enter_menu(mut g,if slot { .Slots } else { .Pause })
+    } else if nav(mut f,key,x+297.0,y+44.0,285.0,action,"checkmark",g.focus == 1,true) {
+        if slot { g.library.request = if g.library.restoring { .Restore } else { .Create } }
+        else if g.leave == 1 { restart_checkpoint(mut g) }
+        else if g.leave == 4 { enter_menu(mut g,.Colony) }
+        else if g.leave == 5 { enter_menu(mut g,.Title) }
+        else { g.library.request = .Quit }
+    }
+}
+
+priv fn pause_menu(mut f: RenderFrame,mut g: GameState,key: InputState) {
+    panel_back(mut f,498.0,584.0)
+    let x = f.cam.width*0.5-207.0
+    let y = f.cam.height*0.5-237.0
+    let b = g.battle
+    if b.range_mode {
+        label(mut f,x,y+37.0,"Test range paused",36.0,0xffffff,2,0)
+        menu_keys(mut g,key,2)
+        if nav(mut f,key,x,y+164.0,414.0,"Resume","play.fill",g.focus == 0,true) { enter_menu(mut g,.Flight) }
+        else if nav(mut f,key,x,y+237.0,414.0,"Return to armory","chevron.left",g.focus == 1,true) {
+            g.mission = g.trial_mission
+            g.veteran = g.trial_veteran
+            enter_menu(mut g,.Loadout)
+        }
+        return
+    }
+    let kind = if b.hold { "wave" } else if b.expedition { "stage" } else { "mission" }
+    label(mut f,x,y,"Paused",38.0,0xffffff,2,0)
+    label(mut f,x,y+46.0,mission_name(g.mission),19.0,0x83e6ec,2,0)
+    menu_keys(mut g,key,7)
+    let names = ["Resume","Restart $kind","Settings","How to Play","Colony","Main Menu","Quit"]
+    let icons = ["play.fill","arrow.clockwise","gearshape.fill","book.fill","building.2.fill","list.bullet","power"]
+    for i in 0..7 {
+        if nav(mut f,key,x,y+91.0+55.0*i.to_f32(),414.0,names[i],icons[i],g.focus == i,true) {
+            g.parent = .Pause
+            if i == 0 { enter_menu(mut g,.Flight) }
+            else if i == 2 { enter_menu(mut g,.Settings) }
+            else if i == 3 { enter_menu(mut g,.Guide) }
+            else {
+                g.leave = i
+                enter_menu(mut g,.ConfirmLeave)
+            }
+            return
+        }
+    }
+}
+
+priv fn handbook(mut f: RenderFrame,mut g: GameState,key: InputState) {
+    let credits = g.screen == .Credits
+    panel_back(mut f,820.0,618.0)
+    let x = f.cam.width*0.5-360.0
+    let y = f.cam.height*0.5-248.0
+    label(mut f,x,y,if credits { "Dawn Relay" } else { "How to Play" },40.0,0xffffff,2,0)
+    let tags = ["STEER","AUTO FIRE","Q  /  TARGET","E  /  HEAVY","SPACE","COLONY","ENDLESS","ESC","ARMORY","BREACH","DEFENSE"]
+    let lines = ["Move the pointer or use A/D. Cross a gate off center.",
+        "The squad fires ahead. Line up with marked targets.",
+        "Switch between nearby enemies and priority threats.",
+        "Fire your heavy weapon when its meter fills.",
+        "Freeze the road and enemies inside the combat zone.",
+        "Click a badge to upgrade. Keep new plots linked and powered.",
+        "Open Hold the Line after mission 1. Bank before a loss.",
+        "Pause or go back. Continue offers an encounter restart.",
+        "Click locked gear to try it in the range. Esc ends a trial.",
+        "Escapes end streaks and drain up to 4% of a charging Pulse.",
+        "Breaches can damage hull or disable guns. Harvesters steal cargo."]
+    let roles = ["GAME","ENGINE","MODELS","RENDERING","AUDIO","INTERFACE","VERSION",""]
+    let team = ["Dawn Relay   /   Frontier Aerospace","Blood","Bloodshot   /   procedural mesh foundry","Metal   /   Apple silicon","Adaptive score and real-time synthesis","AppKit and SF Symbols","4.3   /   macOS",""]
+    for i in 0..(if credits { 8u64 } else { tags.len() }) {
+        let at = y+64.0+36.0*i.to_f32()
+        rect(mut f,x,at-18.0,720.0,1.0,0x456481,0.47,0.0)
+        label(mut f,x,at,if credits { roles[i] } else { tags[i] },15.0,0x71eade,4,0)
+        label(mut f,x+153.0,at,if credits { team[i] } else { lines[i] },17.0,0xe6f5ff,1,0)
+    }
+    if nav(mut f,key,x,y+451.0,235.0,"Back","chevron.left",true,true) { enter_menu(mut g,g.parent) }
+}
+
+priv fn transmission(mut f: RenderFrame,mut g: GameState,key: InputState) {
+    let victory = g.screen == .Ending
+    let time = g.report_time
+    let h = f.cam.height
+    let w = f.cam.width
+    let next = if victory { Screen.Summary } else { Screen.Colony }
+    if victory {
+        // A formation crosses behind the Relay as successive links come online.
+        for i in 0..5 {
+            let side: f32 = if i%2 == 0 { 1.0 } else { -1.0 }
+            let rank = ((i+1)/2).to_f32()
+            let x = time*10.7-30.0-5.0*rank
+            skiff(mut f,x,11.92+rank*side*0.83+0.048*x,-19.0+rank*side*3.6,0.29*std.f32.sin(time))
+        }
+        let energy = bounded(time*0.65,0.0,1.0)*bounded(7.0-time,0.0,1.0)
+        if !g.save.quiet {
+            for i in 0..32 {
+                let t = wrap_span(time*0.46+i.to_f32()/32.0,1.0)
+                let a = t*6.28+time*1.9
+                let radius = 1.19*(1.0-t)
+                flare(mut f,radius*std.f32.sin(a),8.72+12.0*t,-4.5+radius*std.f32.cos(a),2.5-t,0xffb64c,energy)
+            }
+        }
+        for i in 0..25 {
+            let power = bounded(time*6.0-i.to_f32(),0.0,1.0)
+            let pos = plot_pos(i)
+            if power > 0.0 { flare(mut f,pos.x,3.2+power*1.8,pos.z,2.5,0xffc670,power*energy) }
+            rect(mut f,w-457.0+16.0*i.to_f32(),26.0,11.0,7.0,if power > 0.0 { 0xffc358 } else { 0x31465c },1.0,2.0)
+        }
+    }
+    rect(mut f,0.0,0.0,w,59.0,0x051222,1.0,0.0)
+    rect(mut f,0.0,h-320.0,w,320.0,0x051222,1.0,-2.0)
+    rect(mut f,0.0,h-58.0,w,58.0,0x051222,1.0,0.0)
+    label(mut f,62.0,29.0,if victory { "INCOMING   /   ALL STATIONS" } else { "PRIORITY   /   DAWN BASIN" },16.0,0x88e9f0,4,0)
+    label(mut f,63.0,h-190.0,if victory { "Signal restored" } else { "First light" },51.0,0xffc354,3,0)
+    let text = if victory {
+        if time < 3.2 { "For the first time in nine years, all 25 relays are answering." } else { "A voice comes through the static.  “Dawn Basin, we hear you.”" }
+    } else {
+        if time < 3.2 { "The last convoy reached us at dawn. Every relay beyond the ridge is silent." }
+        else { "Take your squad across the ridge. Salvage from each crossing builds the colony." }
+    }
+    label(mut f,64.0,h-112.0,text,22.0,0xffffff,2,0)
+    label(mut f,w-48.0,h-29.0,"Skip    /    Return",16.0,0xffcd63,2,2)
+    if time > 7.0 || key.enter == 1 || key.clicked == 1 || key.pulse == 1 {
+        enter_menu(mut g,next)
+        g.fade = 0.48
+    }
+}
+
+priv fn results(mut f: RenderFrame,mut g: GameState,key: InputState) {
+    shade_left(mut f)
+    let top = f.cam.height*0.5-323.0
+    let medals: u64 = 0
+    let perfect: u64 = 0
+    for m in 0..25 {
+        let n = stars(g.save,m,false)
+        medals += n
+        if n == 3 { perfect += 1 }
+    }
+    label(mut f,62.0,top,"CAMPAIGN COMPLETE    /    25 OF 25",16.0,0x84eeeb,4,0)
+    label(mut f,60.0,top+62.0,"Frontier secured",44.0,0xffffff,2,0)
+    label(mut f,62.0,top+125.0,"star.fill",23.0,0xffc04c,5,0)
+    label(mut f,103.0,top+125.0,"$medals / 75    •    $perfect perfect missions",21.0,0xffc04c,2,0)
+    label(mut f,62.0,top+173.0,"Final battle   /   ${g.battle.kills} kills   •   +${reward(g.battle)} salvage",17.0,0xd8efff,1,0)
+    menu_keys(mut g,key,6)
+    let names = ["Veteran campaign","Replay missions","Endless  /  Hold the Line","Expeditions","Return to colony","New Game"]
+    let icons = ["star.fill","arrow.clockwise","shield.fill","map.fill","building.2.fill","plus"]
+    for i in 0..6 {
+        if nav(mut f,key,58.0,top+231.0+i.to_f32()*63.0,380.0,names[i],icons[i],g.focus == i,true) {
+            if i == 5 { pick_colony(mut g,true) }
+            else if i == 2 {
+                prepare_fort(mut g.save)
+                g.dirty = true
+                enter_menu(mut g,.Fort)
+            } else if i == 3 { enter_menu(mut g,.Routes) }
+            else {
+                g.veteran = i == 0
+                if i == 0 { g.mission = 0 }
+                enter_menu(mut g,.Colony)
+            }
+            return
+        }
+    }
+}

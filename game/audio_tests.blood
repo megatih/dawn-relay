@@ -1,0 +1,15 @@
+namespace relay
+
+test "every starting tier and high power gate changes the weapon sound" {
+    for power in [10u64, 12, 14, 16, 18, 20, 22, 26, 30, 34, 38, 42] {
+        assert salvo_cue(power, 6) != salvo_cue(power + 4, 6)
+        assert salvo_cue(power, 6) != salvo_cue(power, 9)
+    }
+    for crew in [6u64, 8, 10, 12, 15, 18, 21] {
+        assert salvo_cue(10, crew) != salvo_cue(10, crew + 3)
+    }
+    for level_index in 1..4 {
+        assert pickup_cue(.Shield, level_index) != pickup_cue(.Shield, level_index + 1)
+        assert pickup_cue(.Power, 10 + level_index * 2) != pickup_cue(.Power, 12 + level_index * 2)
+    }
+}

@@ -1,0 +1,60 @@
+namespace relay
+
+priv fn defended_asset(b: Simulation) -> str {
+    if b.hold || objective(b.mission)==.Siege { "RELAY" }
+    else if objective(b.mission)==.Escort { "CONVOY" } else { "FRONT" }
+}
+
+priv fn toll(b: Simulation,l: Losses) -> str {
+    let parts: Vec<str> = []
+    if l.pulse>0 { parts.push("−${l.pulse}% PULSE") }
+    if l.hull>0 { parts.push("−${l.hull}% ${defended_asset(b)}") }
+    if l.cargo>0 { parts.push("−${l.cargo} SALVAGE") }
+    std.text.join(parts,"  •  ")
+}
+
+priv fn breach_alert(mut f: RenderFrame,b: Simulation) {
+    let l = b.recent
+    let age = (36-b.breach_fx).to_f32()
+    if b.breach_fx>0 {
+        let strength = bounded(age/3.0,0.0,1.0)*b.breach_fx.to_f32()/36.0
+        let side = bounded(b.breach_x*0.076+0.5,0.0,1.0)
+        f.panels.push(Panel { x:0.0,y:0.0,w:f.cam.width,h:f.cam.height,color:0xff4725,
+            opacity:strength*if f.quiet { 0.2 } else { 0.83 },radius:-5.0,angle:side,size:0.0,style:0,align:0 })
+    }
+    let cost = toll(b,l)
+    let status: Vec<str> = []
+    if l.broken>0 { status.push("STREAK BROKEN") }
+    if l.disabled==1 { status.push("${building(l.system)} offline") }
+    else if l.disabled>1 { status.push("${l.disabled} DEFENSES OFFLINE") }
+    if cost.is_empty() && l.disabled==0 && b.charge==100 { status.push("PULSE READY") }
+    if cost.is_empty() && status.is_empty() { status.push("NO RESOURCE LOSS") }
+    let lift = if f.quiet { 0.0 } else { 7.0*bounded(1.0-age/9.0,0.0,1.0) }
+    let y = 108.0+lift
+    let h = 36.0+if cost.is_empty() { 0.0 } else { 24.0 }+if status.is_empty() { 0.0 } else { 24.0 }
+    let width: f32 = if l.hull*l.cargo*l.pulse>0 { 401.0 } else { 345.0 }
+    let start = f.panels.len()
+    rect(mut f,36.0,y-7.0,width,h,0x220f18,0.93,7.0)
+    rect(mut f,36.0,y-7.0,4.0,h,0xff6039,1.0,2.0)
+    label(mut f,54.0,y+11.0,"BREACH    /    ${l.count} ESCAPED",16.0,0xff9972,4,0)
+    let at = y+35.0
+    if !cost.is_empty() {
+        label(mut f,54.0,at,cost,15.0,0xfff3ea,2,0)
+        at += 24.0
+    }
+    if !status.is_empty() { label(mut f,54.0,at,std.text.join(status,"   •   "),14.0,0xffc3a6,2,0) }
+    for i in start..f.panels.len() { f.panels[i].opacity *= bounded(b.escape_ticks.to_f32()/14.0,0.0,1.0) }
+}
+
+priv fn breach_report(mut f: RenderFrame,b: Simulation,cy: f32) {
+    let l = b.losses
+    if l.count==0 { return }
+    let text = toll(b,l)
+    let cx = f.cam.width*0.5
+    let summary: Vec<str> = []
+    if l.broken>0 { summary.push("Streaks broken  ${l.broken}") }
+    if l.disabled>0 { summary.push("Defenses disabled  ${l.disabled}") }
+    rect(mut f,cx-283.0,cy+201.0,566.0,68.0,0x150f19,0.96,11.0)
+    label(mut f,cx,cy+221.0,if text.is_empty() { "${l.count} ESCAPED   /   NO RESOURCE LOSS" } else { "BREACHES    ${l.count}   •   $text" },15.0,0xffad87,2,1)
+    label(mut f,cx,cy+246.0,if summary.is_empty() { "Intercept runners before they pass your last row." } else { std.text.join(summary,"    •    ") },15.0,0xf6e4dd,2,1)
+}

@@ -1,0 +1,46 @@
+pub fn main() -> u8 {
+    provide { Platform, std.sys.Host } {
+        if Platform.open() != 0 { return 1 }
+        prepare_audio()
+        let input = InputState {}
+
+        let stops = [0u64,7,7,5,8,17,14]
+        for i in 0..stops.len() {
+            let g = new_game(showcase())
+            g.mission = stops[i]
+            if i==2 {
+                prepare_fort(mut g.save)
+                g.save.defense_run.cleared = 18
+                defend(mut g)
+            } else { deploy(mut g) }
+            g.battle.crew = 24
+            g.battle.shields = 10
+            g.battle.power = 33
+            if i!=0 && i!=2 {
+                g.battle.active_ticks = 250
+                g.battle.destroyed = 4
+                g.battle.tick = length_ticks(g.battle)-60
+                if i==6 {
+                    g.battle.tick = length_ticks(g.battle)+340
+                    g.battle.finale = 60
+                    g.battle.fallen = Enemy { kind:.Queen,hp:0,x:0.0,z:-11.0,age:312 }
+                }
+            }
+            for j in 0..240 {
+                if Platform.next(mut input)==0 { return 1 }
+                g.cue = 0
+                g.extra = 0
+                g.target = 1.7*std.f32.sin(j.to_f32()*0.018)
+                update(mut g,InputState { elapsed:1.0/60.0 })
+
+                let f = RenderFrame { cam:camera(g,1.777778) }
+                draw(mut f,mut g,InputState { elapsed:1.0/60.0 })
+                score_state(mut g,1.0/60.0)
+                Platform.score(g.suite,g.intensity,g.battle.x*0.085)
+                Platform.draw(f.cam,f.objects,f.effects,f.panels,f.labels.view_of(),g.cue,g.extra,0.0,0.0)
+            }
+        }
+        for k in 0..5 { if Platform.next(mut input) == 0 { break } }
+    }
+    0
+}

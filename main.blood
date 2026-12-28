@@ -1,0 +1,367 @@
+namespace relay
+
+@repr(C)
+priv struct InputState {
+    elapsed: f32 = 0.0, aspect: f32 = 1.777778, x: f32 = 0.0, y: f32 = 0.0
+    left: u32 = 0, right: u32 = 0, moved: u32 = 0, clicked: u32 = 0
+    pause: u32 = 0, pulse: u32 = 0, enter: u32 = 0, inactive: u32 = 0
+    priority: u32 = 0, heavy: u32 = 0
+    up: u32 = 0, down: u32 = 0, back: u32 = 0, forward: u32 = 0
+    orbit_x: f32 = 0.0, orbit_y: f32 = 0.0, pan_x: f32 = 0.0, pan_y: f32 = 0.0, zoom: f32 = 0.0
+    reset: u32 = 0, hide: u32 = 0, pick: u32 = 0
+}
+
+priv extern service Platform {
+    fn date() -> u64 = "dawn_date"
+    fn open() -> i32 = "dawn_open"
+    fn next(mut input: InputState) -> i32 = "dawn_next"
+    fn pointer(height: f32,size: u32,hot: u32) = "dawn_pointer"
+    fn score(suite: u64, intensity: f32, pan: f32) = "dawn_score"
+    fn sound(index: u64, data: [f32]) = "dawn_sound"
+    fn draw(camera: Camera, objects: [Instance], effects_layer: [Instance], panels: [Panel], text: [u8], cue: u64, extra: u64, music: f32, effects: f32) = "dawn_draw"
+}
+
+@derive(Copy, Eq)
+priv enum Screen { Title, Slots, Replace, Guide, Credits, Intro, Ending, Summary, ConfirmLeave, Colony, Inspect, Facility, Settings, Build, Loadout, Routes, Fort, Gallery, Flight, Pause, Arrival, Report }
+
+priv struct GameState {
+    save: SaveData
+    mission: u64
+    battle: Simulation
+    orbit: Orbit = Orbit {}
+    screen: Screen = .Colony
+    consumed_skip: bool = false
+    after_arrival: Screen = .Report
+    library: Library = Library {}
+    parent: Screen = .Colony
+    focus: u64 = 0
+    leave: u64 = 0
+    trial_mission: u64 = 0
+    trial_veteran: bool = false
+    first_clear: bool = false
+    chapter_clear: bool = false
+    selected: u64 = 0
+    plot: u64 = 11
+    moving: bool = false
+    confirm: bool = false
+    blueprint: u64 = 9
+    warning: f32 = 0.0
+    tab: u64 = 0
+    advanced: bool = false
+    trap: u64 = 1
+    catalog: u64 = 0
+    audition: Kit = Kit {}
+    suite: u64 = 0
+    intensity: f32 = 0.0
+    veteran: bool = false
+    dirty: bool = false
+    failed_save: bool = false
+    time: f32 = 0.0
+    remainder: f32 = 0.0
+    target: f32 = 0.0
+    pulse: bool = false
+    fade: f32 = 0.0
+    report_time: f32 = 0.0
+    upgrade_flash: f32 = 0.0
+    cue: u64 = 0
+    extra: u64 = 0
+}
+
+priv fn squad_position(b: Simulation, blend: f32) -> f32 {
+    b.prev_x + blend * (b.x - b.prev_x)
+}
+
+priv fn camera(g: GameState, aspect: f32) -> Camera {
+    let width = std.num.max(1152.0, aspect * 810.0)
+    let c = Camera { width, height: width / aspect, x: 0.0, y: 12.0, z: 26.1, yaw: 0.0,
+        pitch: 0.318, lens: std.num.min(1.93, aspect * 1.25), aspect, time: g.time, biome: 0.0, shimmer: g.save.detail.to_f32() * 0.1 }
+    if g.screen == .Inspect {
+        orbit_camera(mut c,g.orbit)
+    } else if title_view(g) {
+        let story = g.screen == .Ending || g.screen == .Intro
+        c.yaw = if story { g.report_time*0.084-0.37 } else { 0.21*std.f32.sin(g.time*0.11) }
+        let distance: f32 = if story { 32.0-g.report_time*1.6 } else { 24.0 }
+        let offset: f32 = if story { 0.0 } else { -7.4 }
+        c.x = distance*std.f32.sin(c.yaw)+offset*std.f32.cos(c.yaw)
+        c.z = distance*std.f32.cos(c.yaw)-4.5-offset*std.f32.sin(c.yaw)
+        c.y = if story { 16.0-g.report_time*0.9 } else { 10.5 }
+        c.pitch = if story { 0.31 } else { 0.245 }
+    } else if g.screen == .Flight || paused_view(g) || g.screen == .Report || g.screen == .Arrival {
+        c.x = squad_position(g.battle, g.remainder) * 0.21
+        c.z = 14.0
+        c.y = 8.96
+        c.pitch = 0.453
+        c.lens = std.num.min(1.90, aspect * 1.45)
+        c.biome = (g.mission + 1).to_f32()
+        c.time = ((g.battle.tick+LEAD-g.battle.run_in).to_f32() + g.remainder) / 60.0
+        if g.battle.secured>0 {
+            let u = g.battle.secured.to_f32()/180.0
+            let t = 0.5-0.5*std.f32.cos(u*3.141593)
+            let port = terminal_z(g.battle,g.battle.road)
+            let arc = t*if g.save.quiet { 0.0 } else { 0.138 }
+            let reach = std.num.max(0.0,-port-8.0)
+            c.z -= reach*t
+            c.x += 16.0*arc
+            c.yaw = arc
+            c.y -= t*if g.save.quiet { 0.8 } else { 2.64 }
+            c.pitch -= t*0.259
+            c.lens *= 1.0-0.13*t
+            c.time += u*3.0
+            return c
+        }
+        if !g.save.quiet && g.battle.tremor > 0 {
+            let kick = g.save.shake.to_f32() * g.battle.tremor.to_f32() * 0.00068
+            c.x += kick * std.f32.cos(c.time * 28.0)
+            c.y += kick * std.f32.sin(c.time * 36.0)
+        }
+        if !g.save.quiet && g.battle.breach_fx>20 {
+            let u = (36-g.battle.breach_fx).to_f32()/16.0
+            let drive = g.save.shake.to_f32()*0.017*(1.0-u)*(1.0-u)
+            let sign: f32 = if g.battle.breach_x<0.0 { -1.0 } else { 1.0 }
+            c.x += sign*drive*std.f32.sin(23.0*u)
+            c.y -= drive*0.67*std.f32.sin(17.0*u)
+        }
+        if !g.save.quiet && g.battle.impact > 19 {
+            let force = g.save.shake.to_f32() / 10.0 * std.num.min(13, g.battle.impact - 19).to_f32() / 13.0 * if g.battle.blocked { 0.032 } else { 0.092 }
+            c.x += force * std.f32.sin(c.time * 32.0)
+            c.y += force * std.f32.sin(c.time * 23.0)
+        }
+    } else if g.screen == .Gallery || g.screen == .Loadout {
+        c.x = 0.0
+        c.z = 6.0
+        c.y = 2.0
+        c.pitch = 0.17
+        c.lens = 2.4
+    } else if g.screen == .Build {
+        c.x = 11.2
+        c.y = 48.0
+        c.z = 17.0
+        c.pitch = 1.15
+        if plots(g.save) > 15 {
+            c.y = 67.0
+            c.z = 20.0
+            c.pitch = 1.21
+            c.x = 16.0
+        }
+        c.lens = std.num.min(1.78, aspect * 1.16)
+    } else {
+        c.yaw = 0.105 * std.f32.sin(g.time * 0.14)
+        c.y = 17.8
+        c.pitch = 0.42
+        c.x = 36.5 * std.f32.sin(c.yaw)
+        c.z = 36.5 * std.f32.cos(c.yaw) - 4.0
+        if plots(g.save) > 15 {
+            c.y = 24.9
+            c.pitch = 0.51
+            c.x = 46.5 * std.f32.sin(c.yaw)
+            c.z = 46.5 * std.f32.cos(c.yaw) - 4.0
+        }
+    }
+    c
+}
+
+priv fn new_game(s: SaveData) -> GameState {
+    GameState { save: s.clone(), mission: std.num.min(24, s.cleared), battle: start(0, s) }
+}
+
+priv fn deploy(mut g: GameState) {
+    let kit = g.save.kit
+    deploy_with_kit(mut g,kit)
+}
+
+priv fn deploy_with_kit(mut g: GameState,kit: Kit) {
+    let snapshot = g.save.clone()
+    snapshot.kit = kit
+    g.battle = start(g.mission,snapshot)
+    g.battle.run_in = LEAD
+    if g.veteran && veteran_open(g.save, g.mission) { veteran_waves(mut g.battle) }
+    g.screen = .Flight
+    g.target = 0.0
+    g.remainder = 0.0
+    g.pulse = false
+    g.fade = 1.0
+    g.cue = cue(4)
+}
+
+priv fn update(mut g: GameState, input: InputState) {
+    g.consumed_skip = false
+    g.time += input.elapsed
+    g.library.saved = std.num.max(0.0,g.library.saved-input.elapsed)
+    g.library.retry = std.num.max(0.0,g.library.retry-input.elapsed)
+    g.warning = std.num.max(0.0, g.warning - input.elapsed)
+    g.upgrade_flash = std.num.max(0.0, g.upgrade_flash - input.elapsed)
+    if g.screen == .Report || g.screen == .Intro || g.screen == .Ending { g.report_time += input.elapsed }
+    g.fade = std.num.max(0.0, g.fade - input.elapsed * 2.7)
+    if g.screen == .Arrival {
+        let skip = input.enter==1 || input.pause==1 || input.clicked==1 || input.pulse==1
+        if input.inactive==1 { return }
+        g.remainder += input.elapsed*60.0
+        while g.battle.secured<180 && (skip || g.remainder>=1.0) {
+            g.remainder -= 1.0
+            secure(mut g.battle)
+        }
+        if g.battle.secured==180 {
+            g.consumed_skip = skip
+            g.screen = g.after_arrival
+            g.remainder = 0.0
+            g.report_time = 0.0
+        }
+        return
+    }
+    if input.pause == 1 && g.battle.range_mode && (g.screen == .Flight || g.screen == .Pause) {
+        g.screen = .Loadout
+        g.mission = g.trial_mission
+        g.veteran = g.trial_veteran
+        return
+    }
+    if input.pause == 1 || (input.inactive == 1 && g.screen == .Flight) {
+        match g.screen {
+            .Flight => enter_menu(mut g,.Pause),
+            .ConfirmLeave => enter_menu(mut g,.Pause),
+            .Guide | .Settings | .Credits | .Slots => enter_menu(mut g,g.parent),
+            .Replace => enter_menu(mut g,.Slots),
+            .Ending => enter_menu(mut g,.Summary),
+            .Colony => enter_menu(mut g,.Title),
+            .Intro | .Summary | .Report => enter_menu(mut g,.Colony),
+            .Pause => g.screen = .Flight,
+            .Inspect | .Facility | .Build | .Loadout | .Routes | .Gallery | .Fort => g.screen = .Colony,
+            _ => {},
+        }
+        return
+    }
+    if g.screen == .Inspect { orbit_input(mut g.orbit,input,g.time) }
+    if g.screen != .Flight { return }
+    if input.priority == 1 { g.battle.priority = !g.battle.priority }
+    if input.heavy == 1 && g.battle.run_in==0 { unleash(mut g.battle) }
+    if input.moved == 1 && input.y < 0.82 && input.y > 0.11 || input.moved == 1 && input.y == 0.0 {
+        let cam = camera(g, input.aspect)
+        let left = project(cam, -6.0, 0.0, 3.0).x
+        let right = project(cam, 6.0, 0.0, 3.0).x
+        g.target = bounded((input.x * cam.width - left) / (right - left) * 12.0 - 6.0, -6.0, 6.0)
+    }
+    if input.pulse == 1 && g.battle.run_in==0 && g.battle.finale==0 { g.pulse = true }
+    g.remainder += input.elapsed * 60.0
+    while g.remainder >= 1.0 {
+        g.remainder -= 1.0
+        let dir = input.right.to_f32() - input.left.to_f32()
+        if dir != 0.0 { g.target = g.battle.x + dir * 0.21 }
+        if g.battle.tick == 0 && g.battle.run_in > 0 {
+            approach_step(mut g.battle,g.target)
+            continue
+        }
+        g.battle.run_in = 0
+        step(mut g.battle, g.target, g.pulse)
+        g.pulse = false
+        if g.battle.tick % 86 == 1 && g.mission >= 5 {
+            g.extra = g.extra | cue(if g.mission == 5 || g.mission == 11 { 11 } else { 12 })
+        }
+        g.extra = g.extra | g.battle.extra
+        g.battle.extra = 0
+        if g.battle.sound > 0 {
+            g.cue = g.cue | g.battle.sound
+            g.battle.sound = 0
+        }
+        if g.battle.phase != .Running {
+            g.screen = .Report
+            g.report_time = 0.0
+            g.remainder = 0.0
+            g.cue = cue(0)
+            if g.battle.range_mode {
+                g.screen = .Loadout
+                g.mission = g.trial_mission
+                g.veteran = g.trial_veteran
+                break
+            }
+            if g.save.checkpoint != 0 {
+                g.save.checkpoint = 0
+                g.dirty = true
+            }
+            g.first_clear = false
+            g.chapter_clear = false
+            if g.battle.phase == .Won { remember(mut g.save,g.battle) }
+            if g.battle.hold {
+                fort_result(mut g.save,g.battle)
+                if g.battle.phase == .Won { g.cue = cue(5) }
+                g.dirty = true
+            } else if g.battle.expedition {
+                settle(mut g.save, g.battle)
+                if g.battle.phase == .Won { g.cue = cue(5) }
+                g.dirty = true
+            } else if g.battle.phase == .Won {
+                g.cue = cue(5)
+                g.first_clear = g.mission >= g.save.cleared
+                g.chapter_clear = g.mission%5 == 4 && g.first_clear
+                award(mut g.save, g.battle)
+                if g.mission == 24 && g.chapter_clear {
+                    enter_menu(mut g,.Ending)
+                    g.cue = cue(5)
+                }
+                g.dirty = true
+            }
+            if g.battle.phase == .Won {
+                // Save and award on the deciding tick. The cinematic only
+                // consumes rendering time and cannot repeat settlement.
+                g.after_arrival = g.screen
+                g.screen = .Arrival
+                g.battle.gain_ticks = 0
+                g.battle.tremor = 0
+                g.battle.impact = 0
+                g.battle.breach_fx = 0
+                g.battle.freeze = 0
+                g.battle.bursts.clear()
+                g.battle.traces.clear()
+                g.battle.zones.clear()
+                g.battle.hazards.clear()
+                g.battle.foes.clear()
+                g.battle.horizon.groups.clear()
+                g.battle.runners.clear()
+                g.battle.gate_z = 10.0
+                for gun in mut g.battle.gunners { gun.shots = 0 }
+            }
+            break
+        }
+    }
+}
+
+priv fn play(dir: str) -> u8 needs { Platform, std.sys.Fs } {
+    if Platform.open() != 0 { return 1 }
+    prepare_audio()
+    let g = launch(dir)
+    let input = InputState {}
+    let frame = RenderFrame { cam: camera(g, input.aspect) }
+    while Platform.next(mut input) != 0 {
+        g.cue = 0
+        g.extra = 0
+        let was = g.screen
+        update(mut g, input)
+        frame.cam = camera(g, input.aspect)
+        frame.objects.clear()
+        frame.effects.clear()
+        frame.panels.clear()
+        frame.labels.clear()
+        draw(mut frame, mut g, input)
+        if g.screen == .Flight && was != .Flight && was != .Pause { bookmark(mut g) }
+        if g.library.request != .None || ((g.dirty || g.library.preferences) && g.library.retry <= 0.0) {
+            let result = try store_changes(mut g,dir,Platform.date())
+            g.failed_save = result.is_err()
+            if g.failed_save {
+                g.library.request = .None
+                g.library.retry = 3.0
+            }
+            if g.library.quit { break }
+        }
+        score_state(mut g,input.elapsed)
+        Platform.pointer(frame.cam.height,g.library.cursor.to_u32(),if frame.hot { 1 } else { 0 })
+        Platform.score(g.suite,g.intensity,bounded(g.battle.x*0.085,-0.6,0.6))
+        Platform.draw(frame.cam, frame.objects, frame.effects, frame.panels, frame.labels.view_of(),
+            g.cue, g.extra, g.save.music.to_f32() / 10.0, g.save.effects.to_f32() / 10.0)
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { Platform, std.sys.Host } {
+        let root = std.sys.Env.var("HOME") ?? return 1
+        play("$root/Library/Application Support/Dawn Relay")
+    }
+}

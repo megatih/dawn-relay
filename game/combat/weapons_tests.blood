@@ -1,0 +1,69 @@
+namespace relay
+
+test "all guns produce damage and respect their own firing cycle" {
+    for id in 0..8 {
+        let b = start(0, SaveData { kit: Kit { gun: id } })
+        b.crew = 1
+        b.foes.push(Enemy { kind: .Brute, hp: 100000, x: 0.0, z: -6.0 })
+        for t in 0..120 {
+            b.tick = t
+            advance_shots(mut b)
+            field_support(mut b)
+            volley(mut b)
+        }
+        let counts: Vec<u64> = [10, 4, 0, 15, 3, 6, 3, 1]
+        assert b.foes[0].hp < 100000
+        if id != 2 { assert b.gunners[0].shots == counts[id] }
+        else { assert b.gunners[0].shots > 15 }
+    }
+}
+
+test "a rail slug penetrates a row and arc fire chains to another lane" {
+    for id in [4u64, 5] {
+        let b = start(0, SaveData { kit: Kit { gun: id } })
+        b.crew = 1
+        b.foes.push(Enemy { kind: .Drone, hp: 9, x: 0.0, z: -2.0 })
+        b.foes.push(Enemy { kind: .Drone, hp: 9, x: if id == 4 { 0.2 } else { 2.5 }, z: -4.0 })
+        volley(mut b)
+        assert b.kills == 0
+        advance_shots(mut b)
+        assert b.kills == 2
+    }
+}
+
+test "shield behavior is distinct and a medic restores one crew" {
+    for k in 0..5 {
+        let b = start(1, SaveData { lab: 4, kit: Kit { first: 4, shield: k } })
+        strike(mut b)
+        assert b.shields == 2
+        assert (b.reinforcements == 1) == (k == 2)
+        assert (b.freeze > 0) == (k == 3)
+        assert b.hurt == (if k == 4 { 105 } else if k == 0 { 49 } else { 32 })
+        b.recharge = 719
+        b.tick = 1440
+        field_support(mut b)
+        assert (b.shields == 3) == (k == 1)
+        assert b.crew == 7
+    }
+}
+
+test "short range squads can reach the exposed hull of a distant boss" {
+    let b = start(4, SaveData { kit: Kit { gun: 1 } })
+    b.crew = 1
+    b.boss_hp = boss_health(b)
+    b.foes.push(Enemy { x: 0.0, z: -12.0, hp: b.boss_hp, kind: .Colossus })
+    volley(mut b)
+    for i in 0..12 { advance_shots(mut b) }
+    assert b.boss_hp == boss_health(b) - 50
+}
+
+test "temporary gates cannot shorten expedition upgrades" {
+    let b = start(0, SaveData {})
+    b.haste = 3600
+    b.pierce = 3600
+    b.blast = 3600
+    collect(mut b, .Rapid)
+    collect(mut b, .Pierce)
+    collect(mut b, .Explosive)
+    assert b.haste == 3600 && b.pierce == 3600 && b.blast == 3600
+}

@@ -1,0 +1,129 @@
+namespace relay
+
+test "steering during deployment costs no mission ticks and hands off the same moving formation" {
+    let g = new_game(SaveData {})
+    deploy(mut g)
+    let seed = g.battle.seed
+    let id: u64 = 0
+    let z: f32 = -110.0
+    for i in 0..LEAD {
+        update(mut g,InputState { elapsed:1.0/60.0,right:1 })
+        assert g.battle.tick==0 && g.battle.seed==seed && g.battle.foes.is_empty()
+        let e = g.battle.horizon.groups[0].units[0]
+        if i==0 {
+            id = e.id
+            assert e.z < -100.0 && g.battle.x>0.0
+        } else {
+            assert e.id==id && e.z>z && e.z-z<0.62
+        }
+        z = e.z
+    }
+    assert g.battle.x==6.0 && g.battle.run_in==0 && g.battle.active_ticks==0
+    update(mut g,InputState { elapsed:1.0/60.0 })
+    let first = g.battle.foes[0]
+    assert first.id==id && first.z>z && first.z-z<0.14
+    assert visibility(first)==1.0 && concealed(first)
+    assert g.battle.tick==1 && g.battle.seed!=seed && g.battle.foes.len()==6
+}
+
+test "a pulse stops local motion while a distant group still reaches its engagement tick" {
+    let b = start(0,SaveData {})
+    step(mut b,0.0,false)
+    let z = b.foes[0].z
+    let slab = b.road
+    let scout = b.horizon.groups[0].units[0].clone()
+    assert b.horizon.groups[0].due==114 && scout.z < -46.0
+    b.charge = 100
+    for i in 0..112 { step(mut b,0.0,i==0) }
+    assert b.tick==113 && b.freeze>0 && b.road==slab && b.foes[0].z==z
+    assert b.horizon.groups[0].units[0].z>scout.z && b.foes.len()==6
+    step(mut b,0.0,false)
+    assert b.foes[6].id==scout.id && b.foes[6].z==scout.anchor && b.foes[6].age==0
+    assert b.horizon.groups[0].due==227
+}
+
+test "all enemy species show a distant body or a stealth trace" {
+    let g = new_game(SaveData {})
+    deploy(mut g)
+    for i in 0..26 {
+        let e = Enemy { kind:specimen(i),x:0.0,z:-86.0,anchor:-25.0,hp:100,approached:true,id:19 }
+        let f = RenderFrame { cam:camera(g,1.777778) }
+        distant(mut f,e,0.0,208.0)
+        if e.kind==.Phantom || e.kind==.Digger { assert !f.effects.is_empty() }
+        else { assert !f.objects.is_empty() }
+        if i<20 { assert f.objects.len()<=6 }
+    }
+}
+
+test "breach totals use actual capped losses and charge a broken streak once" {
+    let b = start(7,SaveData {})
+    set_plot(mut b.grid,0,9,1)
+    b.charge = 5
+    b.integrity = 5
+    b.cargo = 7
+    b.streak = 17
+    let crew = b.crew
+    escape(mut b,Enemy { kind:.Harvester,x:-6.0,z:6.0,hp:1 })
+    assert b.recent.pulse==4 && b.recent.cargo==7 && b.recent.hull==3
+    assert b.recent.system==9 && b.down[0]==540 && b.breach_fx==36
+    b.sound = 0
+    escape(mut b,Enemy { kind:.Drone,x:6.0,z:6.0,hp:1 })
+    assert b.crew==crew && b.phase==.Lost && b.sound==0
+    assert b.recent.count==2 && b.losses.broken==1 && b.losses.disabled==1
+    assert b.losses.cargo==7 && b.losses.hull==5 && b.losses.pulse==5
+    for i in 0..90 { decay_feedback(mut b) }
+    assert b.recent.count==0 && b.losses.count==2 && b.runners.is_empty()
+}
+
+test "a charged pulse stays ready after a breach and reduced flashes suppresses shake" {
+    let g = new_game(SaveData {})
+    deploy(mut g)
+    g.battle.charge = 100
+    let y = camera(g,1.777778).y
+    escape(mut g.battle,Enemy { kind:.Drone,x:-3.0,z:6.2,hp:1 })
+    decay_feedback(mut g.battle)
+    assert camera(g,1.777778).y!=y
+    assert g.battle.charge==100 && toll(g.battle,g.battle.losses).is_empty()
+    g.save.quiet = true
+    assert camera(g,1.777778).y==y
+}
+
+test "a destination remains anchored through pulses and stationary defenses" {
+    for m in [0u64,7,14] {
+        let b = start(m,SaveData {})
+        b.tick = length_ticks(b)-1100
+        anchor_terminal(mut b)
+        let z = terminal_z(b,b.road)
+        b.freeze = 30
+        step(mut b,0.0,false)
+        assert terminal_z(b,b.road)==z
+        b.freeze = 0
+        step(mut b,0.0,false)
+        if m==7 { assert terminal_z(b,b.road)==z }
+        else { assert terminal_z(b,b.road)>z }
+    }
+}
+
+test "forecasting expedition hazards and gates leaves the live random stream unchanged" {
+    let b = start(8,SaveData {})
+    b.expedition = true
+    b.risk = 3
+    b.stage = 2
+    let seed = b.seed
+    for t in 1..2280 {
+        b.tick = t
+        if t%720==120 {
+            let table = [Bonus.Rapid,.Explosive,.Pierce,.Specialist,.Overdrive,.Power,.Shield,.Troops]
+            let expected = table[(t/720*3+b.mission+seed%8)%8]
+            waves(mut b)
+            assert (if t/720%2==1 { b.left } else { b.right })==expected
+        } else { waves(mut b) }
+        if t%365==173 { rand_step(mut seed) }
+        if t%435==270 && t/435%2!=0 { rand_step(mut seed) }
+        if (t-1)%83==0 {
+            for i in 0..21 { rand_step(mut seed) }
+        }
+        assert b.seed==seed
+        b.foes.clear()
+    }
+}

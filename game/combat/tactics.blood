@@ -1,0 +1,263 @@
+namespace relay
+
+// Stable codex IDs are independent of the order of the Unit enum.
+priv fn specimen(i: u64) -> Unit {
+    let list = [Unit.Drone,.Brute,.Spitter,.Elite,.Skimmer,.Guardian,.Splitter,.Digger,.Wasp,.Bomber,.Healer,.Leech,
+        .Widow,.Walker,.Carrier,.Phantom,.Artillery,.Weaver,.Ravager,.Harvester,.Colossus,.Leviathan,.Queen,.Cathedral,.Eater,.Core]
+    list[i]
+}
+
+priv fn species(k: Unit) -> u64 {
+    for i in 0..26 { if specimen(i) == k { return i } }
+    0
+}
+
+priv fn boss_round(b: Simulation) -> bool {
+    if b.hold { b.wave % 4 == 0 } else { objective(b.mission) == .Boss }
+}
+
+priv fn special_waves(mut b: Simulation) {
+    let t = b.tick
+    if t + 360 >= length_ticks(b) { return }
+    if b.mission == 16 && t % 1440 == 360 {
+        b.convoy_z = -28.0
+        b.convoy_x = if t / 1440 % 2 == 0 { 4.0 } else { -4.0 }
+        inform(mut b,"Reach the green rescue beacon")
+    }
+    if b.mission == 15 || b.mission == 21 || b.weather == 2 {
+        if t % 235 == 72 {
+            if b.mission == 21 { falling_debris(mut b) }
+            else { b.hazards.push(Hazard { x:b.x,z:-8.0,width:1.4,warning:58 }) }
+        }
+    }
+    if b.mission == 23 && t % 1800 == 900 {
+        inform(mut b,"Evacuation • protect both flanks")
+    }
+}
+
+priv fn behavior(mut b: Simulation, mut e: Enemy) {
+    match e.kind {
+        .Widow => {
+            if e.age == 74 {
+                enemy_shot(mut b,e,e.x,1.0,65)
+            }
+            if e.age >= 110 && e.age < 138 {
+                e.z += 0.18
+                e.x += bounded(b.x-e.x,-0.18,0.18)
+            }
+        },
+        .Carrier => {
+            if e.age == 133 {
+                for d in [-1.4f32,0.0,1.4] {
+                    deploy_child(mut b,e,.Skimmer,d,27)
+                }
+            }
+        },
+        .Artillery => {
+            if e.age == 85 || e.age == 137 {
+                enemy_shot(mut b,e,b.x,1.32,55)
+                b.extra = b.extra | cue(23)
+            }
+        },
+        .Ravager => {
+            if e.age == 92 { inform(mut b,"Charge • intercept the marked lane") }
+            if e.age > 125 { e.z += 0.17 }
+        },
+        .Harvester => e.z += 0.049,
+        .Phantom => {
+            if e.age >= 120 && e.age < 164 { e.x += bounded(b.x+1.6-e.x,-0.2,0.2) }
+        },
+        .Walker => e.z -= 0.038,
+        .Core => {
+            if b.mission == 17 && e.age % 90 == 0 {
+                spawn_enemy(mut b,Enemy { kind:.Wasp,x:e.x,z:e.z,hp:72 })
+            }
+        },
+        _ => {},
+    }
+}
+
+priv fn boss_attack(mut b: Simulation,e: Enemy) {
+    if e.age % 224 != 84 { return }
+    let safe = (e.age / 224 + e.plates) % 5
+    for j in 0..5 {
+        if magnitude(tower_x(j)-formation_x(tower_x(safe),b.crew)) < shield_shape(b).w*0.5+0.93 { continue }
+        b.hazards.push(Hazard { x:tower_x(j),z:e.z,width:1.38,warning:84 })
+    }
+    if e.kind == .Eater {
+        spawn_enemy(mut b,Enemy { x:e.x,z:e.z,kind:.Carrier,hp:190 })
+    }
+    inform(mut b,"Barrage • seek lane ${safe+1}")
+}
+
+@derive(Copy)
+priv struct Field {
+    x: f32, z: f32, kind: u64, life: u64, power: u64
+}
+
+priv fn zone(mut b: Simulation,x: f32,z: f32,kind: u64,life: u64,power: u64) {
+    if b.zones.len() >= 32 { discard_at(mut b.zones,0) }
+    b.zones.push(Field { x,z,kind,life,power })
+}
+
+priv fn heavy_name(n: u64) -> str {
+    match n { 0 => "Orbital lance", 1 => "Thunderstorm", _ => "Gravity collapse" }
+}
+
+priv fn unleash(mut b: Simulation) {
+    if b.heavy < 100 || b.finale > 0 || b.phase != .Running { return }
+    b.heavy = 0
+    b.tremor = 11
+    b.extra = b.extra | cue(19)
+    inform(mut b,heavy_name(b.kit.heavy))
+    match b.kit.heavy {
+        0 => zone(mut b,b.x,-21.0,4,90,15*b.power),
+        1 => b.rockets += 24,
+        _ => zone(mut b,b.x,-8.0,5,143,75*b.power),
+    }
+}
+
+priv fn fields(mut b: Simulation) {
+    let i = b.zones.len()
+    while i > 0 {
+        i -= 1
+        let f = b.zones[i]
+        f.life -= 1
+        if f.kind == 4 { f.z += 0.26 }
+        let pull = f.kind == 2 || f.kind == 5
+        let radius: f32 = match f.kind { 1 => 2.6, 2 => 4.0, 4 => 3.3, 5 => 9.4, _ => 5.5 }
+        for j in 0..b.foes.len() {
+            if concealed(b.foes[j]) { continue }
+            let x = b.foes[j].x-f.x
+            let z = b.foes[j].z-f.z
+            if x*x+z*z > radius*radius { continue }
+            if pull && !boss_unit(b.foes[j].kind) && b.freeze == 0 {
+                b.foes[j].x = on_road(b.foes[j].kind,b.foes[j].x - x*0.095)
+                b.foes[j].z -= z*0.095
+            }
+            if pull && f.life == 0 { wound(mut b,j,f.power,true) }
+            if f.kind == 3 { b.foes[j].chill = 140 }
+            if f.kind == 4 && f.life % 4 == 0 { wound(mut b,j,f.power,true) }
+            if f.kind == 1 && f.life % 12 == 0 {
+                b.foes[j].burn = 68
+                wound(mut b,j,1+f.power/5,false)
+            }
+        }
+        if f.life > 0 { b.zones[i] = f }
+        else {
+            if pull {
+                b.bursts.push(Burst { x:f.x,z:f.z,scale:if f.kind == 5 { 4.2 } else { 1.72 },color:0xc17bff })
+                b.tremor = 9
+                b.extra = b.extra | cue(9)
+            }
+            discard_at(mut b.zones,i)
+        }
+    }
+}
+
+priv fn lane_of(x: f32) -> u64 { bounded((x+7.5)/3.0,0.0,4.0).to_u64() }
+
+priv fn trap_at(lanes: u64,lane: u64) -> u64 { (lanes >> (lane*3)) & 7 }
+
+priv fn intercept(mut b: Simulation,e: Enemy) -> bool {
+    if b.lanes == 0 || boss_unit(e.kind) { return false }
+    let lane = lane_of(e.x)
+    let kind = trap_at(b.lanes,lane)
+    if kind == 0 || kind == 4 { return false }
+    b.lanes -= kind << (lane*3)
+    b.bursts.push(Burst { x:e.x,z:e.z,color:0xffb968,scale:1.9 })
+    if kind == 2 { zone(mut b,e.x,0.0,1,120,360) }
+    if kind == 3 { zone(mut b,e.x,0.0,3,300,0) }
+    if kind == 1 { b.integrity = std.num.min(100,b.integrity+8) }
+    record_kill(mut b)
+    true
+}
+
+priv fn flak(mut b: Simulation,x: f32) {
+    for i in 0..b.hazards.len() {
+        let h = b.hazards[i]
+        if h.kind != .Shot || h.warning>0 { continue }
+        let p = bolt(h,h.z)
+        if magnitude(p.x-x)<3.2 {
+            b.bursts.push(Burst { x:p.x,z:h.z,color:0x85daff,scale:0.55 })
+            discard_at(mut b.hazards,i)
+            return
+        }
+    }
+}
+
+priv fn active_bots(b: Simulation) -> u64 {
+    let bots = b.drones
+    for i in 0..b.crew { if b.gunners[i].job == 6 { bots += 2 } }
+    std.num.min(8,bots)
+}
+
+@derive(Copy)
+priv struct BotMount { x: f32,y: f32,z: f32 }
+
+priv fn bot_mount(x: f32,t: f32,i: u64) -> BotMount {
+    let a = i.to_f32()*2.4+t
+    BotMount { x:x+1.75*std.f32.sin(a),y:3.04+0.38*std.f32.sin(a*2.0),z:1.563+std.f32.cos(a) }
+}
+
+priv fn tactics(mut b: Simulation) {
+    b.command = false
+    b.weaving = false
+    let bots = active_bots(b)
+    for i in 0..b.crew {
+        let job = b.gunners[i].job
+        if job == 9 { b.command = true }
+        if job == 7 && b.tick % 300 == 2 {
+            let lane = lane_of(b.x)
+            if trap_at(b.lanes,lane) == 0 { b.lanes += 2 << (lane*3) }
+        }
+    }
+    for e in b.foes { if e.kind == .Weaver && !concealed(e) { b.weaving = true } }
+    if b.convoy_z < 3.0 {
+        b.convoy_z += 0.12
+        if b.convoy_z >= 3.0 && magnitude(b.x-b.convoy_x)<2.45 {
+            b.rescued += 1
+            b.shields += 1
+            inform(mut b,"Vehicle recovered")
+        }
+    }
+    if b.tick % 30 == 0 { b.heavy = std.num.min(100,b.heavy+2+b.capacitor) }
+    if b.tick % 3 == 1 && b.rockets > 0 {
+        b.reinforcements += 1
+        b.rockets -= 1
+    }
+    if b.mods & cue(10) != 0 && b.tick % 42 == 0 { flak(mut b,b.x) }
+    if b.mods & cue(14) != 0 && b.tick % 900 == 0 { b.crew = std.num.min(24,b.crew+1) }
+    fields(mut b)
+    resolve_kills(mut b)
+    if b.finale > 0 { return }
+    identify(mut b)
+    if bots > 0 && b.tick % (38-2*bots) == 0 {
+        let n = nearest(b,b.x,8.0,21.0,0)
+        if n < b.foes.len() {
+            let i = (b.tick/(38-2*bots))%bots
+            let origin = bot_mount(b.x,b.tick.to_f32()/60.0,i)
+            fire_at(mut b,n,31,origin.x,origin.y,origin.z,.Arc,b.power*(1+bots),0.0)
+        }
+    }
+    if b.lanes > 0 && b.tick % 21 == 0 {
+        for lane in 0..5 {
+            if trap_at(b.lanes,lane) != 4 { continue }
+            let x = tower_x(lane)
+            let n = nearest(b,x,2.5,15.0,0)
+            if n < b.foes.len() { fire_at(mut b,n,31,x,0.85,0.563,.Burst,52,0.0) }
+        }
+    }
+}
+
+priv fn range_supplies(mut b: Simulation) {
+    b.crew = 6
+    b.shields = if b.kit.shield == 7 { 7 } else { 4 }
+    b.heavy = 100
+    b.charge = 100
+}
+
+priv fn range_targets(mut b: Simulation) {
+    range_supplies(mut b)
+    join_wave(mut b)
+}

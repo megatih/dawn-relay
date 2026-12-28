@@ -1,0 +1,146 @@
+namespace relay
+
+// Steer to a visible gap large enough for the deployed squad. No knowledge
+// of the random stream, unannounced attacks, or future gate choices.
+priv fn steer_clear(b: Simulation,goal: f32) -> f32 {
+    let spread: f32 = if b.shields>0 { shield_shape(b).w*0.5 } else if b.crew>12 { 2.32 } else if b.crew==1 { 0.32 } else { 1.32 }
+    let best: f32 = 99999.0
+    let target = goal
+    for i in 0..25 {
+        let x = formation_x(i.to_f32()*0.5-6.0,b.crew)
+        let cost = magnitude(x-goal)+0.24*magnitude(b.x-x)
+        for h in b.hazards {
+            if (h.kind == .Obstacle && (h.z < -3.4 || h.z>6.7)) || (h.kind == .Shot && (h.z < -11.0 || h.z>5.5)) { continue }
+            if b.boss_hp>0 && h.kind == .Shot && h.warning>12 { continue }
+            let r = if h.kind == .Shot { shot_radius(h) } else { h.width }
+            let path = if h.kind == .Shot && !h.arc { bolt(h,0.0).x } else { h.x }
+            let gap = std.num.max(std.num.min(h.x,path)-x,x-std.num.max(h.x,path))-spread-r
+            if gap<0.19 { cost += 11.0+(0.19-gap)*3.0 }
+        }
+        if cost < best {
+            best = cost
+            target = x
+        }
+    }
+    target
+}
+
+priv fn pilot(b: Simulation) -> f32 {
+    let dest = std.f32.sin(b.tick.to_f32() * 0.018) * 3.8
+    for enemy in b.foes {
+        if boss_unit(enemy.kind) && !concealed(enemy) { dest = enemy.x }
+    }
+    if b.gate_z > -5.0 && b.gate_z < 3.0 {
+        dest = if b.left == .Troops || b.right == .Cargo { -2.0 } else { 2.0 }
+    }
+    steer_clear(b,dest)
+}
+
+test "campaign can be cleared on first pass with earned upgrades" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("dawn-campaign")?
+        defer temp.close_quiet()
+        let dir = temp.path()
+        for m in 0..5 {
+            let g = new_game(read_save(dir))
+            assert g.mission == m
+            let frame = RenderFrame { cam: camera(g, 1.777778) }
+            draw(mut frame, mut g, InputState { clicked: 1, x: 0.9, y: 0.91 })
+            assert g.screen == .Flight
+            let boss_seen = false
+            for tick in 0..9600 {
+                let cam = camera(g, 1.777778)
+                let dest = project(cam, pilot(g.battle), 0.0, 3.0)
+                let input = InputState { elapsed: 1.0 / 60.0, moved: 1, x: dest.x / cam.width,
+                    pulse: if tick % 180 == 0 { 1 } else { 0 } }
+                update(mut g, input)
+                if g.screen == .Arrival { menu_input(mut g,InputState { enter:1 }) }
+                if g.battle.boss_hp > 0 { boss_seen = true }
+                if g.screen == .Report { break }
+            }
+            if g.battle.phase != .Won { dbg("mission $m, tick ${g.battle.tick}, hits ${g.battle.hits}, boss ${g.battle.boss_hp}") }
+            assert g.battle.phase == .Won
+            assert g.battle.kills >= 100 && g.save.cleared == m + 1
+            assert boss_seen == (m == 4)
+            assert g.dirty
+            write_save(dir, g.save)?
+            draw(mut frame, mut g, InputState { clicked: 1, x: 0.4, y: 0.65 })
+            assert g.screen == .Colony
+            g.selected = m % 3
+            g.screen = .Facility
+            let previous = level(g.save, g.selected)
+            draw(mut frame, mut g, InputState { clicked: 1, x: 0.5, y: 0.65 })
+            assert level(g.save, g.selected) == previous + 1
+            write_save(dir, g.save)?
+            assert read_save(dir).salvage == g.save.salvage
+        }
+        assert read_save(dir).cleared == 5
+    }
+}
+
+test "an idle squad is overwhelmed in the alien nest" {
+    let g = new_game(SaveData { cleared: 4, salvage: 65 })
+    deploy(mut g)
+    for i in 0..7200 { update(mut g, InputState { elapsed: 1.0 / 60.0 }) }
+    assert g.battle.phase == .Lost && g.screen == .Report
+    let frame = RenderFrame { cam: camera(g, 1.777778) }
+    draw(mut frame, mut g, InputState { enter: 1 })
+    assert g.screen == .Flight && g.battle.crew == 6
+    assert g.save.salvage == 65 && !g.dirty && g.mission == 4
+}
+
+test "winning credits the player once and replay preserves later missions" {
+    let g = new_game(SaveData { cleared: 3, lab: 2 })
+    g.mission = 0
+    deploy(mut g)
+    g.battle.tick = 7199
+    g.battle.active_ticks = 60
+    update(mut g, InputState { elapsed: 0.05 })
+    assert g.screen == .Arrival && g.dirty
+    update(mut g,InputState { clicked:1 })
+    assert g.screen == .Report && g.dirty
+    update(mut g, InputState { elapsed: 0.05 })
+    assert g.save.salvage == 75 && g.save.cleared == 3
+    assert upgrade(mut g.save, 1)
+    deploy(mut g)
+    assert g.save.salvage == 25 && g.battle.power == 12
+    assert g.battle.shields == 1 && g.battle.tick == 0
+}
+
+test "focus loss pauses simulation and return from pause preserves the crew" {
+    let g = new_game(SaveData {})
+    deploy(mut g)
+    update(mut g, InputState { inactive: 1, elapsed: 0.05 })
+    update(mut g, InputState { elapsed: 0.05 })
+    assert g.screen == .Pause && g.battle.tick == 0
+    update(mut g, InputState { pause: 1 })
+    update(mut g, InputState { elapsed: 0.05 })
+    assert g.screen == .Flight && g.battle.tick == 0 && g.battle.run_in == LEAD-3
+}
+
+test "fully upgraded crews can clear all five veteran missions by intercepting waves and dodging" {
+    let g = new_game(SaveData { barracks: 4, lab: 4, arsenal: 4, cleared: 5 })
+    g.veteran = true
+    for m in 0..5 {
+        g.mission = m
+        deploy(mut g)
+        let balance = g.save.salvage
+        for tick in 0..9600 {
+            let cam = camera(g, 1.777778)
+            let dest = project(cam, pilot(g.battle), 0.0, 3.0)
+            let input = InputState { elapsed: 1.0 / 60.0, moved: 1, x: dest.x / cam.width,
+                pulse: if tick % 100 == 0 { 1 } else { 0 } }
+            update(mut g, input)
+            if g.screen == .Report { break }
+        }
+        assert g.battle.phase == .Won && g.battle.veteran
+        assert stars(g.save, m, true) >= 1 && stars(g.save, m, false) == 1
+        assert g.save.salvage >= balance + 175 + m * 15
+    }
+}
+
+test "idling with maxed equipment cannot earn either bonus star on first light" {
+    let b = start(0, SaveData { barracks: 4, lab: 4, arsenal: 4 })
+    for tick in 0..7200 { step(mut b, 0.0, false) }
+    assert rating(b) <= 1
+}

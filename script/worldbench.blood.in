@@ -1,0 +1,25 @@
+pub fn main() -> u8 {
+    provide { Platform,std.sys.Host } {
+        if Platform.open() != 0 { return 1 }
+        prepare_audio()
+        let input = InputState {}
+        for i in 0..7 {
+            let g = new_game(showcase())
+            if i == 1 || i>=3 { g.screen = .Inspect }
+            if i == 3 { g.time = 104.0 }
+            if i == 4 { g.orbit = Orbit { follow:2,radius:9.7 } }
+            if i == 5 { g.orbit = Orbit { follow:8,radius:2.4 } }
+            if i == 6 { g.orbit = Orbit { y:0.6,z:-38.5,pitch:0.14,radius:11.5 } }
+            for j in 0..240 {
+                if Platform.next(mut input) == 0 { return 1 }
+                let key = InputState { elapsed:1.0/60.0,orbit_x:1.87 }
+                update(mut g,key)
+                let f = RenderFrame { cam:camera(g,1.777778) }
+                draw(mut f,mut g,key)
+                Platform.draw(f.cam,f.objects,f.effects,f.panels,f.labels.view_of(),0,0,0.0,0.0)
+            }
+        }
+        for k in 0..5 { if Platform.next(mut input) == 0 { break } }
+    }
+    0
+}

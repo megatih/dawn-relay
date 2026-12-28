@@ -1,0 +1,46 @@
+# Build products, local releases, captures and developer workspaces
+/build/
+/dist/
+/target/
+/.codex/
+/.blood/
+/relay
+*.app/
+*.dSYM/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+._*
+.idea/
+.vscode/
+*.swp
+*.log
+__pycache__/
+
+# Local configuration, credentials and signing material
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.p8
+*.cer
+*.mobileprovision
+*.provisionprofile
+*.keychain-db
+.netrc
+
+# Test output and local player data
+/shot*.png
+/frames.bgra
+/mix.f32
+/profile.csv
+/campaign.csv
+/frames.csv
+/walk-*/
+/slot-*/
+progress.json
+backup.json
+previous.json
+settings.json

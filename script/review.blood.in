@@ -1,0 +1,46 @@
+// Matched 4.2 / 4.3 scenes for inspecting the same actions on either build.
+pub fn main() -> u8 {
+    provide { Platform,std.sys.Host } {
+        if Platform.open()!=0 { return 1 }
+        prepare_audio()
+        let key = InputState {}
+        for i in 0..4 {
+            let g = new_game(if i==0 { SaveData {} } else { showcase() })
+            if i==0 || i==1 {
+                click_at(mut g,720.0,115.0)
+                if i==0 {
+                    click_at(mut g,545.0,182.0)
+                    click_at(mut g,321.0,574.0)
+                    if !MOVIE { show_player(mut g,key) }
+                }
+                click_at(mut g,923.0,650.0)
+            } else if i==2 {
+                g.mission = 7
+                player_input(mut g,InputState { enter:1 })
+            } else {
+                if MOVIE { continue }
+                g.screen = .Guide
+                show_player(mut g,key)
+                g.screen = .Colony
+                show_player(mut g,key)
+                click_at(mut g,512.0,115.0)
+                show_player(mut g,key)
+                g.screen = .Colony
+                click_at(mut g,720.0,115.0)
+                show_player(mut g,key)
+                continue
+            }
+            for j in 0..336 {
+                let right = i==2 && j>=58 && j<84
+                let left = i==2 && j>=95 && j<147
+                update(mut g,InputState { elapsed:1.0/60.0,right:if right { 1 } else { 0 },left:if left { 1 } else { 0 } })
+                if MOVIE {
+                    if (i==0 && j>=30 && j<210) || (i==1 && j>=159 && j<309) || (i==2 && j>=25 && j<205) { show_player(mut g,key) }
+                } else if j==45 || j==241 || (i==2 && j==85) {
+                    show_player(mut g,key)
+                }
+            }
+        }
+    }
+    0
+}

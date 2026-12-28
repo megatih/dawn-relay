@@ -1,0 +1,30 @@
+namespace relay
+
+test "keyboard steers through a right gate and pointer crosses the road after resize" {
+    let g = new_game(SaveData {})
+    deploy(mut g)
+    for i in 0..LEAD { update(mut g,InputState { elapsed:1.0/60.0 }) }
+    g.battle.gate_z = 2.58
+    update(mut g, InputState { right: 1, elapsed: 0.082 })
+    assert g.battle.power == 14 && g.battle.gain == .Power
+    for aspect in [1.5f32, 1.77778f32, 2.24f32] {
+        let dest = project(camera(g, aspect), -3.0, 0.0, 3.0)
+        let px = dest.x / camera(g, aspect).width
+        update(mut g, InputState { moved: 1, x: px, aspect, elapsed: 0.017 })
+        for i in 0..30 { update(mut g, InputState { aspect, elapsed: 0.017 }) }
+        assert magnitude(g.battle.x + 3.0) < 0.001
+    }
+}
+
+test "all rows fit above the HUD at maximum crew" {
+    let g = new_game(SaveData {})
+    deploy(mut g)
+    for aspect in [1.5f32, 1.77778f32, 2.24f32] {
+        let cam = camera(g, aspect)
+        for i in 0..24 {
+            let pos = station(-6.0, 24, i)
+            let foot = project(cam, pos.x, 0.0, pos.z)
+            assert foot.y < cam.height - 93.0
+        }
+    }
+}

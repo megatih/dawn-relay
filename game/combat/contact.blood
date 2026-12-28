@@ -1,0 +1,178 @@
+namespace relay
+
+@derive(Copy)
+priv struct Dome { w: f32, d: f32, h: f32 }
+
+priv fn shield_shape(b: Simulation) -> Dome {
+    let w: f32 = if b.crew > 12 { 6.52 } else if b.crew < 4 { 3.42 } else { 4.55 }
+    let d: f32 = if b.crew > 20 { 6.8 } else if b.crew > 9 { 5.71 } else { 4.21 }
+    Dome { w,d,h:4.42+std.num.min(b.shields,8).to_f32()*0.15 }
+}
+
+@derive(Copy)
+priv struct Contact {
+    time: f32 = 2.0
+    victim: u64 = 0
+    x: f32 = 0.0
+    z: f32 = 0.0
+    y: f32 = 0.72
+    drain: bool = false
+}
+
+// Transform the relative path into unit-circle space. The smaller quadratic
+// root is the first contact, including tangents and initial overlaps.
+priv fn first_touch(x: f32,z: f32,dx: f32,dz: f32,rx: f32,rz: f32) -> f32 {
+    let a = x/rx
+    let c = z/rz
+    let q = a*a+c*c-1.0
+    if q <= 0.0 { return 0.0 }
+    let u = dx/rx
+    let v = dz/rz
+    let proj = a*u+c*v
+    let speed = u*u+v*v
+    let disc = proj*proj-speed*q
+    if proj >= 0.0 || disc < 0.0 || speed < 0.0000001 { return 2.0 }
+    (0.0-proj-std.f32.sqrt(disc))/speed
+}
+
+priv fn sweep_squad(b: Simulation,x: f32,y: f32,z: f32,dx: f32,dz: f32,rx: f32,rz: f32) -> Contact {
+    let hit = Contact {}
+    if z < -1.2-rz || b.crew == 0 { return hit }
+    let center = formation_x(b.x,b.crew)
+    let side = center-formation_x(b.prev_x,b.crew)
+    if b.shields > 0 {
+        let dome = shield_shape(b)
+        let height = std.num.max(0.0,y-0.12)/dome.h*2.0
+        if height > 1.0 { return hit }
+        let section = 0.5*std.f32.sqrt(1.0-height*height)
+        let w = dome.w*section
+        let d = dome.d*section
+        let t = first_touch(x-dx-center+side,z-dz-2.86,dx-side,dz,rx+w,rz+d)
+        if t <= 1.0 {
+            let sx = center-side*(1.0-t)
+            hit = Contact { time:t,x:sx+(x-dx*(1.0-t)-sx)*w/(w+rx),z:2.86+(z-dz*(1.0-t)-2.86)*d/(d+rz),y }
+        }
+    } else if y < 1.8 {
+        for i in 0..b.crew {
+            let pos = roster_position(b,b.x,i)
+            let t = first_touch(x-dx-pos.x+side,z-dz-pos.z,dx-side,dz,rx+0.295,rz+0.25)
+            if t <= 1.0 && (t < hit.time || (t == hit.time && b.gunners[i].identity < b.gunners[hit.victim].identity)) {
+                hit = Contact { time:t,x:pos.x-side*(1.0-t),z:pos.z,y,victim:i }
+            }
+        }
+    }
+    hit
+}
+
+priv fn resolve_contact(mut b: Simulation,hit: Contact) {
+    if hit.time>1.0 || b.hurt>0 || b.crew==0 { return }
+    if hit.drain && b.shields>1 { b.shields -= 1 }
+    b.hit_y = hit.y
+    strike_at(mut b,hit.victim,hit.x,hit.z)
+}
+
+priv fn register_contact(mut b: Simulation,hit: Contact) {
+    if b.batch {
+        if hit.time < b.first.time { b.first = hit }
+    } else { resolve_contact(mut b,hit) }
+}
+
+priv fn body_contact(b: Simulation,e: Enemy) -> Contact {
+    if concealed(e) || boss_unit(e.kind) { return Contact {} }
+    let radius: f32 = match e.kind {
+        .Ravager | .Walker | .Carrier | .Guardian | .Artillery | .Brute | .Widow => 0.83,
+        .Core => 1.21, .Wasp | .Leech | .Drone => 0.38, _ => 0.53,
+    }
+    let reach: f32 = if e.kind == .Ravager || e.kind == .Widow { 0.81 } else { 0.21 }
+    let hit = sweep_squad(b,e.x,0.78+e.gait.air,e.z+reach,e.dx,e.dz,radius,radius*0.91)
+    hit.drain = e.kind == .Leech
+    hit
+}
+
+priv fn enemy_shot(mut b: Simulation,e: Enemy,aim: f32,width: f32,ticks: u64) {
+    let shell = e.kind == .Artillery || e.kind == .Bomber
+    let barrel: f32 = if e.kind == .Artillery { 1.88 } else if boss_unit(e.kind) { 2.08 } else { 0.65 }
+    let z = e.z+barrel
+    b.hazards.push(Hazard { x:aim,z,width,warning:ticks,origin:z,
+        source:e.id, start_x:e.x, start_y:if e.kind == .Artillery { 2.89 } else { height_of(e) }, arc:shell })
+}
+
+@derive(Copy)
+priv struct FlightPoint { x: f32,y: f32 }
+
+priv fn bolt(h: Hazard,z: f32) -> FlightPoint {
+    if h.source == 0 { return FlightPoint { x:h.x,y:0.74 } }
+    let t = bounded((z-h.origin)/std.num.max(0.01,2.78-h.origin),0.0,1.0)
+    let y = h.start_y+(0.74-h.start_y)*t
+    if h.arc { y += 16.0*t*(1.0-t) }
+    FlightPoint { x:h.start_x+(h.x-h.start_x)*t,y }
+}
+
+priv fn shot_radius(h: Hazard) -> f32 {
+    if h.arc { h.width } else { std.num.min(0.78,h.width*0.37) }
+}
+
+priv fn advance_hazards(mut b: Simulation) {
+    let i = b.hazards.len()
+    while i > 0 {
+        i -= 1
+        let h = b.hazards[i]
+        if h.kind == .Obstacle {
+            h.z = h.anchor+b.road
+        } else if b.freeze == 0 {
+            if h.warning > 0 {
+                if h.source != 0 {
+                    let live = false
+                    for e in b.foes {
+                        if e.id == h.source && !concealed(e) {
+                            live = true
+                            h.start_x = e.x
+                            h.z = std.num.min(0.0,e.z+if boss_unit(e.kind) { 2.08 } else if e.kind == .Artillery { 1.88 } else { 0.65 })
+                            h.origin = h.z
+                            break
+                        }
+                    }
+                    if !live { h.passed = true }
+                }
+                h.warning -= 1
+            } else { h.z += 0.29 }
+        }
+        h.dz = h.z-b.hazards[i].z
+        if h.warning == 0 && !h.passed {
+            let hit = Contact {}
+            if h.kind == .Fall || (h.arc && h.z >= 2.78) {
+                hit = sweep_squad(b,h.x,0.16,if h.arc { 2.78 } else { h.z },0.0,0.0,h.width,h.width)
+                h.passed = true
+                b.extra = b.extra | cue(9)
+                b.tremor = std.num.max(7,b.tremor)
+                b.bursts.push(Burst { x:h.x,z:h.z,color:0xff8e32,scale:if h.arc { 1.4 } else { 2.2 },stone:h.kind == .Fall })
+            } else if h.kind == .Obstacle {
+                hit = sweep_squad(b,h.x,0.18,h.z,0.0,h.dz,h.width,1.16)
+                for d in [-0.94f32,0.94f32] {
+                    let chip = sweep_squad(b,h.x+d,0.14,h.z+0.55,0.0,h.dz,0.365,0.405)
+                    if chip.time<hit.time { hit = chip }
+                }
+                if hit.time<=1.0 {
+                    b.bursts.push(Burst { x:h.x,z:h.z,color:0xe5ac72,scale:1.32,stone:true })
+                    b.extra = b.extra | cue(9)
+                }
+            } else if b.freeze == 0 {
+                let p = bolt(h,h.z)
+                let last = bolt(h,h.z-h.dz)
+                let radius = if h.arc { 0.29 } else { shot_radius(h) }
+                // Arcing shells make contact on descent. A miss still
+                // detonates on the marked ground, once, at the end of flight.
+                if !h.arc || (h.z>0.0 && p.y<last.y) {
+                    hit = sweep_squad(b,p.x,p.y,h.z,p.x-last.x,h.dz,radius,radius)
+                }
+            }
+            if hit.time<=1.0 {
+                register_contact(mut b,hit)
+                h.passed = true
+            }
+        }
+        if h.passed || h.z>12.0 || (h.kind == .Shot && h.z>6.2) {
+            discard_at(mut b.hazards,i)
+        } else { b.hazards[i] = h }
+    }
+}

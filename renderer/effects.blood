@@ -1,0 +1,243 @@
+namespace relay
+
+priv fn bonus_color(kind: Bonus) -> u32 {
+    match kind { .Troops => 0x53fddd, .Power => 0xffbb44, .Shield => 0x76bcff, .Cargo => 0xf19aff, .Rapid => 0x8dffb8, .Pierce => 0x90daff, .Specialist => 0xffe4ab, _ => 0xff946a }
+}
+
+priv fn shield_tint(shield: u64) -> u32 {
+    match shield {
+        1 => 0x46ffc3, 2 => 0xbb95ff, 3 => 0xffa34d, 4 => 0x9fb8ff, 5 => 0xff61aa, 6 => 0x54fffe, 7 => 0xffc660, _ => 0x44baff,
+    }
+}
+
+priv fn barrier(mut f: RenderFrame, b: Simulation, x: f32) {
+    let flash: f32 = if b.blocked { std.num.min(32, b.impact).to_f32() / 32.0 } else { 0.0 }
+    if b.shields == 0 && flash == 0.0 { return }
+    let dome = shield_shape(b)
+    let width = dome.w
+    let depth = dome.d
+    let t = f.cam.time
+    let amount = std.num.min(b.shields, 8).to_f32()
+    let hue = shield_tint(b.kit.shield)
+    let intensity = if b.shields == 0 { flash * flash } else { 0.32 + 0.05 * amount + 0.42 * flash }
+    effect(mut f, 2, x, 0.12, 2.86, width, dome.h, depth, hue, intensity, flash)
+    effect(mut f, 4, x, 0.069, 2.86, width * 1.129, 0.0, depth * 1.129, hue, intensity + 0.21 * std.num.min(1.0, amount), 0.0)
+    if flash>0.0 {
+        let radius = 0.18+(1.0-flash)*2.4
+        flare(mut f,b.hit_x,b.hit_y,b.hit_z,radius,hue,flash)
+        if flash>0.27 && !f.quiet {
+            let age = 1.0-flash
+            for j in 0..6 {
+                let a = j.to_f32()*2.39996
+                let dx = std.f32.sin(a)*1.79+bounded((b.hit_x-x)*0.53,-1.0,1.0)
+                let dy = 1.0+std.f32.cos(a)*0.81
+                let u = b.hit_x+age*dx
+                let v = b.hit_y+age*(dy-age*1.62)
+                let z = b.hit_z-2.5*age
+                link(mut f,u,v,z,u+dx*0.11,v+(dy-age*3.24)*0.11,z-0.26,0.026*flash,hue,0.93)
+            }
+        }
+        effect(mut f,4,b.hit_x,b.hit_y,b.hit_z,radius,0.0,radius,hue,flash,0.0)
+    }
+    if b.kit.shield >= 5 {
+        let plates: u64 = if b.kit.shield == 7 { 12 } else { 5 }
+        for i in 0..plates {
+            let a = i.to_f32()*6.283/plates.to_f32()+t*0.59
+            let px = x+width*0.47*std.f32.sin(a)
+            let pz = 2.86+depth*0.47*std.f32.cos(a)
+            let y = 0.54+0.21*std.f32.sin(t*2.0+a)
+            if b.kit.shield == 7 {
+                shape(mut f,25,px,y,pz,width*0.17,0.63,0.11,0x554842,-a,0.23,0.0,0.0)
+            }
+            shape(mut f,if b.kit.shield == 6 { 31 } else { 25 },px,y+0.28,pz,width*0.17,
+                if b.kit.shield == 6 { 0.5 } else { 0.072 },0.13,hue,-a,0.25,0.0,intensity)
+        }
+    }
+    if b.kit.shield > 0 {
+        let wave = wrap_span(t * 0.63, 1.0)
+        let r = if b.kit.shield == 3 { 1.0 + flash * 1.4 } else { 1.0 - wave * 0.35 }
+        effect(mut f, 4, x, 0.19, 2.86, width * r, 0.0, depth * r, hue, (1.0 - wave) * 0.68, 0.0)
+    }
+    for i in 0..std.num.min(14, b.shields) {
+        let a = i.to_f32() * 6.283185 / std.num.min(14, b.shields).to_f32() + t * 1.66
+        let px = x + width * 0.49 * std.f32.sin(a)
+        let pz = 2.86 + depth * 0.49 * std.f32.cos(a)
+        let y = 0.41 + 0.13 * std.f32.sin(a * 3.0 + t)
+        shape(mut f, 9, px, y, pz, 0.14, 0.23, 0.14, 0xc2ffff, 0.0, 0.0, 0.0, 1.0)
+        flare(mut f, px, y, pz, 1.09, hue, 0.83)
+    }
+}
+
+priv fn boost(mut f: RenderFrame,b: Simulation,x: f32) {
+    if b.gain_ticks == 0 { return }
+    let hue = bonus_color(b.gain)
+    let t = (66-b.gain_ticks).to_f32()+f.blend
+    let intro = bounded(t/11.0,0.0,1.0)
+    let exit = bounded((t-48.0)/18.0,0.0,1.0)
+    let a = if f.quiet { 1.0 } else { 1.0-(1.0-intro)*(1.0-intro)*(1.0-intro) }
+    let opacity = a*(1.0-exit*exit)
+    let size = 0.94*opacity
+    let lift = if f.quiet { 0.0 } else { 0.63*(a-1.0)+t*0.005+0.39*exit*exit }
+    let y = 4.39+lift
+    let z: f32 = 2.64
+    let yaw = if f.quiet { 0.0 } else { (1.0-a)*1.56-0.12*std.f32.sin(t*0.129) }
+    let roll = if f.quiet { 0.0 } else { -0.4*(1.0-a) }
+    // Raised enamel on a dark machined disc, viewed just above the dome.
+    if size>0.01 {
+        shape(mut f,71,x,y,z,size*1.14,size*0.108,size*1.14,0x102331,yaw,1.0898,roll,0.0)
+        shape(mut f,33,x,y+0.037,z+0.065,size*1.12,size*0.063,size*1.12,hue,yaw,1.0898,roll,0.84)
+        shape(mut f,150+emblem(b.gain).to_u32(),x,y+0.081,z+0.153,size,size,size,hue,yaw,-0.481,roll,0.94)
+        flare(mut f,x,y,z-0.1,size*2.17,hue,opacity*0.39)
+    }
+    if !f.quiet {
+        let age = t/66.0
+        effect(mut f,4,x,0.102,2.8,1.73+8.1*age,0.0,1.73+8.1*age,hue,(1.0-age)*0.83,0.0)
+        for j in 0..14 {
+            let d = j.to_f32()
+            let arc = age*3.0+d*2.4
+            let u = bounded(age*1.7-d*0.021,0.0,1.0)
+            let r = (1.0-u)*1.84+0.27
+            let h = 0.46+(y-0.46)*u
+            effect(mut f,0,x+r*std.f32.sin(arc),h,z+r*std.f32.cos(arc),0.083,0.38,0.0,hue,0.74*opacity*(1.0-u),0.0)
+        }
+    }
+    let p = project(f.cam,x,y+0.081,z+0.153)
+    let title = reward_text(b)
+    let width = std.num.max(206.0,title.len().to_f32()*10.8+28.0)
+    let cx = bounded(p.x,width*0.5+16.0,f.cam.width-width*0.5-16.0)
+    let top = p.y-81.0
+    rect(mut f,cx-width*0.5,top,width,34.0,0x05111e,0.924*opacity,7.0)
+    rect(mut f,cx-width*0.5+11.0,top+33.0,(width-22.0)*opacity,1.6,hue,opacity,0.8)
+    label(mut f,cx,top+16.0,title,17.0,hue,2,1)
+    let last = f.panels.len()-1
+    f.panels[last].opacity = opacity
+}
+
+priv fn tracer(mut f: RenderFrame, r: Trace, power: u64, blend: f32) {
+    let dx = r.x - r.from
+    let dz = r.z - r.origin_z
+    let dy = r.target_y - r.origin_y
+    let energy = r.gun == .Fusion || r.gun == .Cryo || r.gun == .Rail || r.gun == .Arc || r.damage == 0
+    let width = (0.05 + std.num.min(36, power).to_f32() * 0.0032) *
+        if r.gun == .Fusion { 2.4 } else if r.gun == .Scatter { 0.6 } else if r.gun == .Rail { 1.65 } else { 1.0 }
+    let color: u32 = if r.hot { 0xff5987 } else { shot_color(r.gun) }
+    let tip = if energy { 1.0 } else { bounded(1.0 - (r.life.to_f32() - blend - 0.48) / r.duration.to_f32(), 0.0, 1.0) }
+    let tail = if energy { 0.0 } else { std.num.max(0.0, tip - 0.27) }
+    let x = r.from + dx * tip
+    let y = r.origin_y + dy * tip
+    let z = r.origin_z + dz * tip
+    if r.gun == .Arc {
+        let px = r.from
+        let py = r.origin_y
+        let pz = r.origin_z
+        for n in 1..=7 {
+            let v = n.to_f32() / 7.0
+            let phase = f.cam.time * 115.0 + n.to_f32() * 23.1 + x
+            let h: f32 = if n == 7 { 0.0 } else { 0.34 }
+            let tx = r.from + dx * v + std.f32.sin(phase) * h
+            let ty = r.origin_y + dy * v + std.f32.cos(phase * 0.7) * h
+            let tz = r.origin_z + dz * v
+            effect(mut f, 6, tx, ty, tz, px - tx, py - ty, pz - tz, color, 0.88, 0.24)
+            effect(mut f, 6, tx, ty, tz, px - tx, py - ty, pz - tz, 0xeafcff, 0.96, 0.083)
+            px = tx
+            py = ty
+            pz = tz
+        }
+    } else {
+        let lift: f32 = if r.gun == .Thermite { 3.27 } else if r.gun == .Missile { 2.75 } else if r.gun == .Plasma { 0.61 } else { 0.0 }
+        y += 4.0 * lift * tip * (1.0 - tip)
+        let length = tail - tip
+        let rise = length * dy + lift * 4.0 * (tail * (1.0 - tail) - tip * (1.0 - tip))
+        effect(mut f, 6, x, y, z, dx * length, rise, dz * length, color, 0.64, width * 3.3)
+        effect(mut f, 6, x, y, z, dx * length, rise, dz * length, 0xfff4cf, 1.0, width)
+        if r.gun == .Fusion || r.gun == .Cryo {
+            for j in 0..7 {
+                let a = j.to_f32()*0.134
+                let angle = f.cam.time*14.0+a*21.0
+                let px = x-dx*a+std.f32.cos(angle)*0.24
+                let py = y-dy*a+std.f32.sin(angle)*0.24
+                let pz = z-dz*a
+                if r.gun == .Fusion {
+                    shape(mut f,5,px,py,pz,0.79,0.042,0.79,color,0.0,1.57,0.0,0.81)
+                } else {
+                    effect(mut f,1,px,py,pz,0.71,0.71,0.0,color,0.43,angle)
+                }
+            }
+        } else if r.gun == .Singularity || r.gun == .Disc {
+            let angle = f.cam.time*9.0
+            ring(mut f,x,y,z,1.18,0.093,color)
+            shape(mut f,31,x,y,z,0.77,if r.gun == .Disc { 0.18 } else { 0.77 },0.77,0x241236,angle,0.0,0.0,0.0)
+            shape(mut f,5,x,y,z,1.12,0.055,1.12,color,angle,0.73,0.0,0.91)
+        } else if r.gun == .Thermite {
+            effect(mut f,7,x,y,z,1.31,1.41,0.0,color,1.0,0.23)
+        }
+        if r.gun == .Missile || r.gun == .Plasma {
+            if r.gun == .Missile {
+                link(mut f, x, y, z, x - 0.041 * dx, y - rise * 0.16, z - 0.041 * dz, 0.14, 0x495465, 0.0)
+                for j in 1..=3 {
+                    let v = std.num.max(0.0, tip - j.to_f32() * 0.05)
+                    effect(mut f, 1, r.from + dx * v, r.origin_y + dy * v + 4.0 * lift * v * (1.0 - v),
+                        r.origin_z + dz * v, 0.84, 0.82, 0.0, 0xbeb8af, 0.53, v)
+                }
+            } else {
+                armor(mut f, x, y, z, 0.34, 0.34, 0.48, 0x8affdb)
+            }
+            flare(mut f, x, y, z, 1.86, color, 0.92)
+        }
+    }
+    effect(mut f, 3, x, 0.046, z, 2.18, 0.0, 3.26, color, 0.22, 0.0)
+    flare(mut f, x, y, z, width * 9.0, color, 0.91)
+}
+
+priv fn shatter(mut f: RenderFrame, burst: Burst, blend: f32) {
+    let age = 1.0 - (burst.life.to_f32() - blend) * 0.025
+    let left = 1.0 - age
+    let x = burst.x
+    let z = burst.z
+    let c = burst.color
+    if burst.stone {
+        for j in 0..13 {
+            let a = j.to_f32()*2.4
+            let speed = 0.7+(j%5).to_f32()*0.49
+            let r = (0.63+age*speed)
+            let h = std.num.max(0.02,(speed+1.54)*age-5.7*age*age)
+            let size = (0.58-0.077*(j%5).to_f32())*left
+            shape(mut f,116+(j%6).to_u32(),x+r*std.f32.sin(a),h,z+r*std.f32.cos(a),size,size*0.74,size*0.89,0x816153,a+age*5.0,age*speed,a,0.0)
+        }
+        effect(mut f,1,x,0.47+age,z,2.7+4.0*age,2.5,0.0,0x926952,left*0.79,age)
+        return
+    }
+    let size = (0.62 + age * 3.5) * burst.scale
+    effect(mut f, 3, x, 0.041, z, 3.93, 0.0, 3.93, c, left * 0.51, 0.0)
+    effect(mut f, 4, x, 0.06, z, size * 1.32, 0.0, size * 1.32, c, left * left, 0.0)
+    effect(mut f, 1, x + age * 0.3, 0.61 + age * 1.5, z, size, size, 0.0, 0x322239, left * 0.76, z + age)
+    flare(mut f, x, 0.78, z, 3.22 * left * burst.scale, c, left)
+    if age < 0.3 { flare(mut f, x, 0.78, z, left * 1.72, 0xfff7cf, 0.93*(1.0-age/0.3)) }
+    if age < 0.68 {
+        let radius = burst.scale * (1.12 + 2.6 * std.f32.sin(age * 3.6))
+        effect(mut f, 7, x, 0.57 + age * 1.35, z, radius, radius, 0.0, c, (1.0 - age / 0.68) * 0.98, age)
+    }
+    if age > 0.2 {
+        effect(mut f, 3, x, 0.042, z + age * 2.2, 2.8 * burst.scale, 0.0, 2.7 * burst.scale, 0x0f0e12, left * 0.94, 0.0)
+    }
+    let detail = f.detail * bounded((1.0 - f.pressure) / 0.68, 0.0, 1.0)
+    for i in 0..16 {
+        let scale: f32 = if i % 2 == 0 { f.detail } else { detail }
+        if scale < 0.05 { continue }
+        let a = i.to_f32() * 2.4 + z
+        let speed = (0.93 + (i % 5).to_f32() * 0.49) * std.num.min(1.6, burst.scale)
+        let w = left * scale * if i % 3 == 0 { 0.195 } else { 0.074 }
+        let y = std.num.max(0.09, 0.58 + speed * 2.3 * age - 4.8 * age * age)
+        let sx = std.f32.sin(a)
+        let sz = std.f32.cos(a)
+        let px = x + age * speed * sx
+        let pz = z + age * speed * sz
+        if i % 3 == 0 {
+            // Yaw also seeds the rock silhouette. Tumble on the other two axes.
+            shape(mut f, 7, px, y, pz, w, w * 1.85, w, 0x59473e, a, a + age * 2.3, age * 8.0, 0.0)
+        } else {
+            effect(mut f, 6, px, y, pz, -w * 3.7 * sx, -w * (2.0 - 5.0 * age),
+                -w * 3.7 * sz, c, 1.0, w)
+        }
+    }
+}

@@ -1,0 +1,183 @@
+namespace relay
+
+// Drive the same screen and persistence boundaries as the native frame loop.
+priv fn menu_input(mut g: GameState,key: InputState) {
+    let was = g.screen
+    update(mut g,key)
+    let f = RenderFrame { cam:camera(g,key.aspect) }
+    draw(mut f,mut g,key)
+    if g.screen == .Flight && was != .Flight && was != .Pause { bookmark(mut g) }
+}
+
+test "title to fresh colony to pause settings and back without spending time or losing the restart" {
+    provide { std.sys.MemFs } {
+        let g = launch("home")
+        let choose = InputState { enter:1 }
+        let esc = InputState { pause:1 }
+        menu_input(mut g,choose)
+        assert g.screen == .Slots && g.library.creating
+        menu_input(mut g,choose)
+        store_changes(mut g,"home",1)?
+        assert g.screen == .Intro
+        menu_input(mut g,choose)
+        assert g.screen == .Colony
+        menu_input(mut g,choose)
+        assert g.screen == .Flight && g.save.checkpoint == 1
+        store_changes(mut g,"home",2)?
+        update(mut g,InputState { elapsed:0.1 })
+        menu_input(mut g,esc)
+        assert g.screen == .Pause
+        let tick = g.battle.tick
+        menu_input(mut g,InputState { down:1 })
+        menu_input(mut g,InputState { down:1,enter:1 })
+        assert g.screen == .Settings
+        menu_input(mut g,InputState { elapsed:0.1,back:1 })
+        assert g.save.music == 3 && g.battle.tick == tick
+        store_changes(mut g,"home",3)?
+        menu_input(mut g,esc)
+        assert g.screen == .Pause
+        menu_input(mut g,InputState { down:1,enter:1 })
+        assert g.screen == .ConfirmLeave
+        menu_input(mut g,choose)
+        assert g.screen == .Pause && g.battle.tick == tick
+        menu_input(mut g,InputState { down:1,enter:1 })
+        menu_input(mut g,InputState { forward:1,enter:1 })
+        assert g.screen == .Flight && g.battle.tick == 0
+        let loaded = launch("home")
+        menu_input(mut loaded,choose)
+        store_changes(mut loaded,"home",4)?
+        assert loaded.screen == .Colony && loaded.save.checkpoint == 1 && loaded.save.music == 3
+        tap(mut loaded,1.777778,720.0,631.0)
+        assert loaded.screen == .Flight && loaded.battle.tick == 0
+    }
+}
+
+test "slot replacement requires a second deliberate choice and cancel keeps the original" {
+    provide { std.sys.MemFs } {
+        write_save("home",SaveData { cleared:8 })?
+        let g = launch("home")
+        menu_input(mut g,InputState { down:1,enter:1 })
+        assert g.library.creating && g.focus == 1
+        menu_input(mut g,InputState { up:1,enter:1 })
+        assert g.screen == .Replace && g.library.request == .None
+        menu_input(mut g,InputState { enter:1 })
+        assert g.screen == .Slots && g.library.request == .None
+        menu_input(mut g,InputState { pause:1 })
+        assert g.screen == .Title && read_save("home").cleared == 8
+    }
+}
+
+test "interrupted routes and defense waves restart with the same seed gear and risk" {
+    for mode in 0..2 {
+        let g = new_game(equipped())
+        if mode == 0 { embark(mut g,1) }
+        else {
+            prepare_fort(mut g.save)
+            assert install_trap(mut g.save.defense_run,2,3)
+            defend(mut g)
+        }
+        bookmark(mut g)
+        let s = decode_save(std.json.encode(g.save)).unwrap_or(SaveData {})
+        let retry = new_game(s)
+        restart_checkpoint(mut retry)
+        assert retry.screen == .Flight && retry.battle.seed == g.battle.seed
+        assert retry.mission == g.mission && retry.battle.kit.gun == g.battle.kit.gun
+        assert retry.battle.lanes == g.battle.lanes && retry.battle.mods == g.battle.mods
+        assert retry.battle.risk == g.battle.risk && retry.battle.tick == 0
+    }
+}
+
+test "all twenty five missions reach the finale in one colony with earned upgrades only" {
+    provide { std.sys.MemFs } {
+        let g = launch("home")
+        g.library.target = 1
+        g.library.request = .Create
+        store_changes(mut g,"home",1)?
+        menu_input(mut g,InputState { enter:1 })
+        for m in 0..25 {
+            assert g.screen == .Colony && g.mission == m && g.save.cleared == m
+            if m > 2 { g.save.kit = Kit { gun:2,first:2,second:3,shield:1 } }
+            if g.save.arsenal >= 3 { g.save.kit.gun = 5 }
+            if g.save.lab == 4 { g.save.kit.shield = 7 }
+            if g.save.barracks == 4 {
+                g.save.kit.second = 5
+                g.save.kit.third = 6
+            }
+            assert valid(g.save)
+            menu_input(mut g,InputState { enter:1 })
+            assert g.screen == .Flight && g.save.checkpoint == m+1
+            store_changes(mut g,"home",m+2)?
+            for tick in 0..13200 {
+                let b = g.battle
+                g.target = if m == 16 && b.convoy_z < 3.0 && b.convoy_z > -3.0 { b.convoy_x } else { frontier_pilot(b) }
+                update(mut g,InputState { elapsed:1.0/60.0,priority:if tick == 0 { 1 } else { 0 },
+                    pulse:if tick%120 == 0 { 1 } else { 0 },heavy:if b.heavy == 100 { 1 } else { 0 } })
+                if g.screen == .Arrival { menu_input(mut g,InputState { enter:1 }) }
+                if g.screen != .Flight { break }
+            }
+            if g.battle.phase != .Won { dbg("mission $m, crew ${g.battle.crew}, integrity ${g.battle.integrity}, targets ${g.battle.destroyed}") }
+            assert g.battle.phase == .Won && g.save.cleared == m+1 && g.save.checkpoint == 0
+            assert g.chapter_clear == (m%5 == 4)
+            if m == 6 {
+                assert construct(mut g.save,11,.Build,9)
+                assert construct(mut g.save,13,.Build,10)
+            }
+            if m == 10 {
+                assert construct(mut g.save,2,.Build,4)
+                assert construct(mut g.save,17,.Build,13)
+            }
+            for i in 0..3 {
+                let l = level(g.save,i)
+                if l < 4 && cost(l) <= g.save.salvage { assert upgrade(mut g.save,i) }
+            }
+            store_changes(mut g,"home",100+m)?
+            assert read_save("home").cleared == m+1
+            if m < 24 {
+                assert g.screen == .Report
+                tap(mut g,1.777778,562.0,521.0)
+            }
+        }
+        assert g.screen == .Ending && g.save.cleared == 25
+        menu_input(mut g,InputState { enter:1 })
+        assert g.screen == .Summary
+        let total = g.save.salvage
+        for i in 0..6 {
+            g.screen = .Summary
+            g.focus = i
+            menu_input(mut g,InputState { enter:1 })
+            let dest: Screen = match i { 2 => Screen.Fort,3 => .Routes,5 => .Slots,_ => .Colony }
+            assert g.screen == dest && g.save.salvage == total
+            if i == 0 { assert g.veteran && g.mission == 0 }
+        }
+    }
+}
+
+test "boss medal stops at the final hit instead of charging for the collapse" {
+    let b = start(24,equipped())
+    b.phase = .Won
+    b.defeated_at = length_ticks(b)+1800
+    b.tick = b.defeated_at+105
+    assert goal(b,2)
+    b.defeated_at += 1
+    assert !goal(b,2)
+}
+
+test "a range trial launched from a veteran replay never replaces its restart" {
+    let g = new_game(equipped())
+    g.mission = 7
+    g.veteran = true
+    g.save.checkpoint = 33
+    tap(mut g,1.777778,720.0,115.0)
+    tap(mut g,1.777778,923.0,650.0)
+    menu_input(mut g,InputState { inactive:1 })
+    assert g.screen == .Pause && g.battle.range_mode
+    menu_input(mut g,InputState { down:1,enter:1 })
+    assert g.screen == .Loadout && g.veteran && g.mission == 7 && g.save.checkpoint == 33
+}
+
+test "continue never launches an absent route from a malformed checkpoint" {
+    assert !valid(SaveData { checkpoint:51,cleared:3,run:Journey { route:1 } })
+    assert !valid(SaveData { checkpoint:52,cleared:5 })
+    assert !valid(SaveData { checkpoint:26 })
+    assert !valid(SaveData { checkpoint:25,cleared:23 })
+}

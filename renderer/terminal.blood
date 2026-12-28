@@ -1,0 +1,164 @@
+namespace relay
+
+priv fn destination_scene(mut f: RenderFrame,b: Simulation,scroll: f32) {
+    let z = terminal_z(b,scroll)
+    if z < -104.0 || b.range_mode { return }
+    let obj = objective(b.mission)
+    let sabotage = obj==.Sabotage && !b.hold
+    let boss = boss_round(b)
+    let secure_line = stationary(b) || obj==.Intercept
+    let u = b.secured.to_f32()/180.0
+    let t = 0.5-0.5*std.f32.cos(u*3.141593)
+    let tint: u32 = if u>0.26 { 0x62ffdc } else if sabotage || boss { 0xff5a36 } else { 0xffae37 }
+    let dark: u32 = if sabotage || boss { 0x382935 } else { GRAPHITE }
+    let skin: u32 = if sabotage { 0x97634b } else if boss { 0x61434b } else if secure_line { 0x77878e } else { CERAMIC }
+    let width: f32 = if obj==.Escort { 12.7 } else { 10.4 }
+    let high: f32 = if boss { 11.5 } else if obj==.Escort { 7.4 } else { 8.5 }
+    let far = z < -48.0
+    for d in [-1.0f32,1.0] {
+        let x = width*d
+        let w = x+d*2.7
+        // Recessed titanium supports, glass bridge, louvers and beacon masts.
+        part(mut f,166,x,high*0.47,z,4.3,high*1.12,5.48,skin)
+        part(mut f,166,w,2.28,z-1.93,5.6,6.38,8.24,dark)
+        part(mut f,64,x,high*0.77,z,4.36,1.8,5.43,dark)
+        part(mut f,66,x,high*0.77,z+0.09,4.47,1.03,5.52,GLASS)
+        part(mut f,167,x,2.91,z+2.57,2.71,4.31,0.51,dark)
+        lamp(mut f,x-d*1.41,3.25,z+2.83,0.124,5.51,0.11,tint)
+        drum(mut f,x,high+1.36,z,0.185,3.2,dark)
+        lamp(mut f,x,high+3.04,z,0.32,0.29,0.32,tint)
+        if secure_line {
+            // Split blast doors recess within the walls until the lane is secure.
+            let slide = (1.0-t)*7.9+3.98
+            part(mut f,167,d*slide,2.86,z-2.86,7.94,5.78,1.21,ALLOY)
+            lamp(mut f,d*(slide-3.68),2.85,z-2.14,0.17,5.56,0.1,tint)
+        } else if obj==.Advance {
+            let door = 9.76+4.18*t
+            part(mut f,167,d*door,3.07,z-3.55,4.3,6.21,1.05,ALLOY)
+        }
+        if sabotage || boss {
+            for i in 0..3 {
+                let a = i.to_f32()
+                let height = 9.4+2.41*a-5.0*t
+                let at = z-6.0-a*3.04
+                shape(mut f,166,x,height*0.45,at,3.31,height,3.22,dark,0.0,0.0,d*(a+1.0)*t*0.21,0.0)
+                if u<0.36 { lamp(mut f,x,height*0.72,at+1.51,2.46,0.43,0.18,0xff5022) }
+                if t>0.06 {
+                    for j in 0..4 {
+                        let p = fract01(u+j.to_f32()*0.23)
+                        effect(mut f,1,x+d*(p*2.7),height*0.7+p*6.0,at,5.4+p*4.0,6.4,0.0,0x393138,(1.0-p)*t,p*1.3)
+                    }
+                }
+            }
+        }
+        if far { continue }
+        for j in 0..7 {
+            let step_x = x-1.86+0.62*j.to_f32()
+            lamp(mut f,step_x,high*0.742,z+2.88,0.36,0.075,0.12,tint)
+            shape(mut f,64,x+d*1.63,1.11+0.53*j.to_f32(),z+2.53,0.49,0.25,0.27,AMBER,0.0,0.0,d*0.43,0.0)
+        }
+        for j in 0..10 {
+            let a = j.to_f32()
+            let at = z+1.53*a
+            if at > 10.0 { continue }
+            lamp(mut f,d*6.44,0.055,at,0.19,0.033,0.73,tint)
+            if j%3==0 {
+                link(mut f,d*6.38,0.06,at,d*5.91,0.066,at+0.36,0.092,tint,0.85)
+            }
+        }
+        if obj==.Escort || sabotage || b.expedition {
+            drum(mut f,w,5.49,z-1.08,8.67,0.36,ALLOY)
+            ring(mut f,w,5.68,z-1.08,7.3,0.056,tint)
+            if d>0.0 {
+                aircraft(mut f,1,FlightPath { x:w,y:6.71+t*t*6.0,z:z-1.08-t*t*6.3,yaw:-1.24,gear:1.0-t })
+            }
+        }
+    }
+    if !boss && !sabotage {
+        let cross = high*0.91
+        part(mut f,64,0.0,cross,z-1.2,width*2.07,1.39,2.55,dark)
+        part(mut f,64,0.0,cross+0.42,z-1.2,width*2.04,0.68,2.68,skin)
+        lamp(mut f,0.0,cross-0.51,z+0.13,width*1.96,0.088,0.11,tint)
+        for i in 0..12 {
+            let x = (i.to_f32()-5.5)*width/6.0
+            part(mut f,67,x,cross,z+0.12,width/6.0-0.12,0.39,0.24,GLASS)
+        }
+    }
+    // The checkpoint leads to a receiving bay. Its doors frame the far
+    // road while threats are active, then seal behind the convoy or open
+    // onto the charged relay aperture when the link is restored.
+    if z > -84.0 && !secure_line {
+        let bay = z-17.5
+        let radius = if obj==.Escort { 10.9f32 } else { 9.4 }
+        for d in [-1.0f32,1.0] {
+            let xx = radius*d
+            part(mut f,166,xx,4.05,bay,4.21,9.52,6.85,skin)
+            part(mut f,167,xx,2.8,bay+3.41,3.24,5.6,0.67,dark)
+            link(mut f,xx,7.57,bay+1.07,xx*0.64,10.18,bay+1.07,1.37,ALLOY,0.0)
+            lamp(mut f,xx-d*1.73,3.6,bay+3.47,0.18,6.81,0.22,tint)
+            for i in 0..5 {
+                let at = bay+3.1*i.to_f32()
+                lamp(mut f,d*6.47,0.063,at,0.41,0.043,1.94,tint)
+                part(mut f,64,d*8.77,0.85,at,1.72,2.39,2.98,dark)
+                lamp(mut f,d*8.77,2.08,at,0.52,0.15,2.06,tint)
+            }
+            let slide = if obj==.Escort { bounded(1.0-t*t,0.0,1.0) } else { 1.0 }
+            part(mut f,167,d*(4.01+8.11*slide),4.2,bay-2.4,8.0,8.54,1.41,GRAPHITE)
+        }
+        part(mut f,64,0.0,10.03,bay,2.0*radius,2.94,5.1,dark)
+        part(mut f,64,0.0,10.3,bay,1.77*radius,1.01,5.51,skin)
+        lamp(mut f,0.0,9.46,bay+2.79,1.64*radius,0.09,0.12,tint)
+        if obj==.Advance || boss {
+            let center = bay+2.02
+            for j in 0..2 {
+                let d = 9.94-j.to_f32()*0.81
+                shape(mut f,33,0.0,5.06,center,d,0.47,d,if j==0 { GRAPHITE } else { tint },0.0,1.571,0.0,j.to_f32()*0.86)
+            }
+            for j in 0..12 {
+                let a = j.to_f32()*0.523599+t*0.88
+                let x = 4.75*std.f32.sin(a)
+                let y = 5.06+4.75*std.f32.cos(a)
+                shape(mut f,64,x,y,center+0.22,1.72,0.55,0.84,skin,0.0,0.0,-a,0.0)
+                shape(mut f,64,x,y,center+0.69,0.64,0.1,0.11,tint,0.0,0.0,-a,1.0)
+            }
+            if t>0.04 {
+                effect(mut f,0,0.0,5.06,center,17.9,17.9,0.0,0x23ebe3,0.94*t,0.0)
+                flare(mut f,0.0,5.06,center+0.22,6.91*t,0xbdfdff,0.8)
+                for j in 0..8 {
+                    let a = j.to_f32()*0.7854+1.35*t
+                    link(mut f,0.0,5.06,center,4.3*t*std.f32.sin(a),5.06+4.3*t*std.f32.cos(a),center,0.046,0x73fefb,1.0)
+                }
+            }
+        }
+    }
+    let base = if boss || sabotage { 6.5 } else { high*0.96 }
+    if !sabotage {
+        let x = if boss { width } else { 0.0 }
+        let at = z-1.18
+        drum(mut f,x,base+1.01,at,1.5,2.21,dark)
+        for i in 0..5 {
+            let a = i.to_f32()
+            let y = base+0.3+a*(0.36+0.48*t)
+            ring(mut f,x,y,at,2.17-0.19*a,0.12,tint)
+        }
+        if u>0.26 {
+            flare(mut f,x,base+1.32+2.38*t,at,3.1,0x82ffe6,0.73)
+            link(mut f,x,base+1.4,at,x,base+2.1+21.0*t,at,0.19,0x67f9ff,0.89)
+        }
+    }
+}
+
+priv fn arrival_titles(mut f: RenderFrame,b: Simulation) {
+    let h = f.cam.height
+    let w = f.cam.width
+    let cx = w*0.5
+    let p = bounded(b.secured.to_f32()/32.0,0.0,1.0)
+    rect(mut f,0.0,0.0,w,45.0*p,0x030912,0.99,0.0)
+    rect(mut f,0.0,h-154.0,w,154.0,0x030912,0.98,-2.0)
+    rect(mut f,cx-44.0*p,h-123.0,88.0*p,3.0,0x5cfed9,0.97,1.0)
+    label(mut f,cx,h-90.0,destination(b,true),31.0,0xffffff,2,1)
+    let route = if b.expedition { if b.stage==4 { "EXTRACTED" } else { "TRANSPORT READY" } }
+        else if b.hold { "WAVE ${b.wave} CLEAR" } else { mission_name(b.mission) }
+    label(mut f,cx,h-54.0,route,17.0,0x82fee4,4,1)
+    label(mut f,w-39.0,h-33.0,"SKIP   ›",15.0,0xc6dce5,4,2)
+}

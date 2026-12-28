@@ -1,0 +1,68 @@
+namespace relay
+
+test "a win is saved before arrival and each skip input stops on the report" {
+    provide { std.sys.MemFs } {
+        for key in [InputState { enter:1 },InputState { pause:1 },InputState { clicked:1,x:0.4,y:0.65 },
+            InputState { pulse:1 },InputState { elapsed:1.0/60.0 }] {
+            let g = new_game(SaveData {})
+            g.library.active = 1
+            deploy(mut g)
+            bookmark(mut g)
+            g.battle.tick = length_ticks(g.battle)-1
+            g.battle.active_ticks = 70
+            update(mut g,InputState { elapsed:1.0/60.0 })
+            assert g.screen==.Arrival && g.save.cleared==1 && g.save.checkpoint==0
+            let amount = g.save.salvage
+            store_changes(mut g,"home",1)?
+            assert read_save("home").salvage==amount && amount>0
+            if key.elapsed>0.0 {
+                for i in 0..179 { update(mut g,key) }
+                assert g.screen==.Arrival
+            }
+            menu_input(mut g,key)
+            assert g.screen==.Report && g.battle.secured==180 && g.save.salvage==amount
+            tap(mut g,1.777778,562.0,521.0)
+            assert g.screen==.Colony && g.save.salvage==amount
+        }
+    }
+}
+
+test "old settings preserve audio and a larger pointer follows all three colonies" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("home")?
+        std.sys.write_text("home/settings.json",r#"{"recent":0,"music":2,"effects":3,"shake":4,"detail":9,"quiet":true}"#)?
+        let g = launch("home")
+        assert g.library.cursor==0 && g.save.music==2 && g.save.effects==3 && g.save.quiet
+        g.library.cursor = 2
+        g.library.request = .Preferences
+        store_changes(mut g,"home",1)?
+        for i in 1..4 {
+            g.library.request = .Create
+            g.library.target = i
+            store_changes(mut g,"home",i+1)?
+            let loaded = launch("home")
+            assert loaded.library.cursor==2 && loaded.library.active==i && loaded.save.music==2
+        }
+    }
+}
+
+test "pointer highlights enabled actions and settings clamp size at both ends" {
+    let g = new_game(SaveData {})
+    g.screen = .Title
+    g.focus = 1
+    for aspect in [1.5f32,1.777778,2.38] {
+        let cam = camera(g,aspect)
+        let f = RenderFrame { cam }
+        let top = cam.height*0.5-338.0
+        draw(mut f,mut g,InputState { aspect,x:160.0/cam.width,y:(top+210.0)/cam.height })
+        assert !f.hot
+        draw(mut f,mut g,InputState { aspect,x:160.0/cam.width,y:(top+266.0)/cam.height })
+        assert f.hot
+    }
+    g.screen = .Settings
+    g.focus = 4
+    for i in 0..3 { menu_input(mut g,InputState { forward:1 }) }
+    assert g.library.cursor==2 && g.library.request==.Preferences
+    for i in 0..3 { menu_input(mut g,InputState { back:1 }) }
+    assert g.library.cursor==0 && !g.save.quiet
+}

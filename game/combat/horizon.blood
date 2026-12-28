@@ -1,0 +1,197 @@
+namespace relay
+
+// Project the actual wave generator four seconds ahead. Only its private
+// random stream advances here. Gates still see the seed from the live tick.
+priv const LEAD: u64 = 240
+
+priv struct Formation {
+    due: u64
+    seed: u64 = 0
+    scouts: bool = false
+    units: Vec<Enemy> = []
+}
+
+priv struct Horizon {
+    current: u64 = 0
+    through: u64 = 0
+    seed: u64 = 0
+    groups: Vec<Formation> = []
+}
+
+// Both clocks must consume the same random draws before a formation roll.
+priv fn route_hazard(b: Simulation,t: u64) -> bool {
+    b.expedition && t%365==173 && t+200<length_ticks(b)
+}
+
+priv fn road_hazard(b: Simulation,t: u64) -> bool {
+    (b.mission>0 || t>1050) && t%435==270 && t+300<length_ticks(b)
+}
+
+priv fn plan_wave(b: Simulation,t: u64,mut seed: u64,mut group: Formation) {
+    let m = std.num.min(4,b.mission)
+    let limit = length_ticks(b)
+    let boss = boss_round(b) && t >= limit
+    if b.range_mode {
+        if t%96 == 1 {
+            for i in 0..7 {
+                group.units.push(Enemy { kind:specimen((t/96+i)%20),x:i.to_f32()*2.0-6.0,z:-16.0,hp:132 })
+            }
+        }
+        return
+    }
+    if boss && t == limit {
+        let kind: Unit = match b.mission { 9 => Unit.Leviathan, 14 => .Queen, 19 => .Cathedral, 24 => .Eater, _ => .Colossus }
+        group.units.push(Enemy { kind,hp:boss_health(b),x:0.0,z:-33.0 })
+    }
+    // Hazard draws precede formation rolls on the same tick.
+    if route_hazard(b,t) { rand_step(mut seed) }
+    if road_hazard(b,t) && t/435%2!=0 { rand_step(mut seed) }
+    if objective(b.mission)==.Sabotage && t%1140==240 && t+330<limit {
+        group.units.push(Enemy { x:if t/1140%2==0 { -5.0 } else { 5.0 },z:-26.0,kind:.Core,hp:950 })
+    }
+    if b.mission==23 && t%1800==900 && t+360<limit {
+        for side in [-1.0f32,1.0] { group.units.push(Enemy { kind:.Ravager,x:5.0*side,z:-24.0,hp:225 }) }
+    }
+    let interval = if b.veteran { 97 - 8 * m } else { 113 - 9 * m }
+    if b.expedition { interval = 102 - std.num.min(42, b.risk * 3 + b.stage * 5) }
+    if b.hold { interval = 108 - std.num.min(54, b.wave * 4) }
+    if (t - 1) % interval != 0 || (!boss_round(b) && t + 350 > limit) { return }
+    let wave = (t - 1) / interval
+    let split = wave >= 5 && wave % 3 == 2 && !boss
+    group.scouts = wave == 5
+    let count = 6 + m + std.num.min(4, t / 1800) + (t / 113 % 3) + b.mission / 5
+    if b.expedition { count = 7 + b.stage + b.risk / 2 }
+    if b.hold { count = 6 + std.num.min(13,b.wave) }
+    // A boss already fills the centre lanes. Leave the signalled openings
+    // clear of simultaneous fresh swarms while the boss is present.
+    if boss {
+        count = if first_encounter(b) { std.num.max(3,count/2) } else { std.num.max(3,count*2/3) }
+    }
+    let center = rand_step(mut seed) * 6.0 - 3.0
+    for i in 0..count {
+        let x = bounded(center + (i % 5).to_f32() * 2.1 - 4.2, -6.5, 6.5)
+        let z = -25.0 - (i / 5).to_f32() * 2.2 - rand_step(mut seed) * 1.6
+        let roll = rand_step(mut seed)
+        let kind = if m >= 3 && roll < 0.10 { Unit.Elite }
+            else if m >= 2 && roll < 0.23 { Unit.Spitter }
+            else if m >= 1 && roll > 0.78 { Unit.Brute }
+            else { Unit.Drone }
+        if (b.mission >= 5 || b.expedition) && (i % 3 == 1 || i == 0) {
+            let types = [Unit.Skimmer, .Guardian, .Splitter, .Digger, .Wasp, .Bomber, .Healer, .Leech]
+            let variety = if b.expedition { 8 } else { std.num.min(8, b.mission - 3) }
+            kind = types[(wave + i + seed) % variety]
+        }
+        if (b.mission >= 15 || b.hold || b.weather == 3) && i % 4 == 2 {
+            let specialists = [Unit.Widow,.Walker,.Carrier,.Phantom,.Artillery,.Weaver,.Ravager,.Harvester]
+            kind = specialists[(wave + i + seed) % 8]
+            if b.mission == 20 && i == 2 { kind = .Phantom }
+        }
+        let base: u64 = match kind {
+            .Walker | .Ravager => 149, .Carrier | .Artillery => 108, .Widow | .Harvester => 40,
+            .Drone => 19,
+            .Brute => 68, .Guardian => 136, .Skimmer | .Bomber => 34,
+            .Wasp | .Healer | .Digger => 52,
+            .Spitter => 40,
+            _ => 90,
+        }
+        let flank = split && (i == 0 || ((m >= 2 || b.veteran) && i == 4))
+        if flank {
+            let side: f32 = if (wave % 2 == 0) == (i == 0) { -1.0 } else { 1.0 }
+            group.units.push(Enemy { kind: .Drone, flank, x: side * 5.86, z: z - i.to_f32() * 0.82, hp: 18 + 3 * m })
+        } else {
+            group.units.push(Enemy { kind, x, z, hp: base + (if b.weather == 1 { 18 } else { 0 }) + m * 3 + std.num.min(9, t / 1300) + b.risk * 3 + b.mission / 5 * 8 + (if b.veteran { 8 + base / 5 } else { 0 }) })
+        }
+    }
+}
+
+priv fn approach_distance(k: Unit,remaining: u64,trial: bool) -> f32 {
+    // Match velocity at handoff. Rows retain their original spacing.
+    let r = remaining.to_f32()
+    let v: f32 = match k {
+        .Brute => 0.088,.Guardian | .Core => 0.083,.Walker => 0.077,
+        .Elite | .Skimmer | .Colossus | .Leviathan | .Eater | .Cathedral => 0.15,
+        .Queen => 0.335,.Harvester => 0.164,.Bomber => 0.12,_ => 0.115,
+    }
+    let u = r/LEAD.to_f32()
+    let distance: f32 = if trial { 86.0 } else { 76.0 }
+    v*r+(distance-v*LEAD.to_f32())*u*u
+}
+
+priv fn forecast(mut b: Simulation) {
+    let t = std.num.max(1,b.tick)
+    let last = t+LEAD-b.run_in
+    if b.horizon.current+1<t || b.horizon.through<t-1 || b.horizon.through>last || b.horizon.through==0 {
+        b.horizon = Horizon { through:t-1,seed:b.seed }
+    }
+    b.horizon.current = t
+    let seed = b.horizon.seed
+    while b.horizon.through < last {
+        b.horizon.through += 1
+        let due = b.horizon.through
+        let group = Formation { due }
+        plan_wave(b,due,mut seed,mut group)
+        if group.units.is_empty() { continue }
+        group.seed = seed
+        let r = due-t+b.run_in
+        for j in 0..group.units.len() {
+            let e = group.units[j].clone()
+            e.id = 1000000+due*32+j
+            e.x = on_road(e.kind,e.x)
+            e.anchor = e.z
+            e.z -= approach_distance(e.kind,r,b.range_mode)
+            e.approached = true
+            group.units[j] = move e
+        }
+        b.horizon.groups.push(move group)
+    }
+    b.horizon.seed = seed
+}
+
+priv fn move_columns(mut b: Simulation,scroll: f32) {
+    let t = std.num.max(1,b.tick)
+    for group in mut b.horizon.groups {
+        let r = group.due-t+b.run_in
+        for e in mut group.units {
+            let z = e.anchor-approach_distance(e.kind,r,b.range_mode)
+            e.dz = z-e.z
+            e.z = z
+            if z > -46.0 || boss_unit(e.kind) {
+                walk(mut e,scroll)
+            } else {
+                e.gait.delta = (e.dz-scroll)/stride_for(e.kind).cycle
+                e.gait.phase = fract01(e.gait.phase+e.gait.delta)
+            }
+        }
+    }
+}
+
+priv fn join_wave(mut b: Simulation) {
+    forecast(mut b)
+    if b.horizon.groups.is_empty() || b.horizon.groups[0].due != b.tick { return }
+    b.seed = b.horizon.groups[0].seed
+    if b.horizon.groups[0].scouts { inform(mut b,"Amber scouts hold the outside lanes") }
+    for unit in b.horizon.groups[0].units {
+        let e = unit.clone()
+        b.serial += 1
+        e.arrival = if e.z < -20.0 { 32+b.serial%13 } else { 15 }
+        e.dz = 0.0
+        e.z = e.anchor
+        b.foes.push(move e)
+    }
+    for i in 1..b.horizon.groups.len() { b.horizon.groups.swap(i-1,i) }
+    b.horizon.groups.truncate(b.horizon.groups.len()-1)
+}
+
+// The player can steer from frame one. Combat, perks and mission timers
+// start only when the leading rank reaches its original engagement line.
+priv fn approach_step(mut b: Simulation,target: f32) {
+    b.prev_x = b.x
+    b.x += bounded(target-b.x,-0.21,0.21)
+    b.x = bounded(b.x,-6.0,6.0)
+    b.run_in -= 1
+    travel(mut b)
+    let scroll = b.road-b.last_road
+    march(mut b,scroll)
+    forecast(mut b)
+    move_columns(mut b,scroll)
+}

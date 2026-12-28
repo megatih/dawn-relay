@@ -1,0 +1,68 @@
+namespace relay
+
+test "upgrades spend salvage once and stop at level four" {
+    let s = SaveData {}
+    assert !upgrade(mut s, 0)
+    s.salvage = 500
+    for i in 0..3 { assert upgrade(mut s, 0) }
+    assert !upgrade(mut s, 0)
+    assert s.barracks == 4 && s.salvage == 275
+}
+
+test "corrupt progress falls back to last successful save" {
+    provide { std.sys.MemFs } {
+        let s = SaveData { cleared: 2, salvage: 120 }
+        write_save("save", s)?
+        assert read_save("save").salvage == 120
+        s.cleared = 3
+        write_save("save", s)?
+        std.sys.write_text("save/progress.json", "broken")?
+        assert read_save("save").cleared == 2
+    }
+}
+
+test "pre-rating saves keep progress and replays never reduce the best stars" {
+    let old = r#"{"version":1,"cleared":2,"salvage":70,"barracks":2,"arsenal":1,"lab":1,"music":4,"effects":6}"#
+    let s = decode_save(old).unwrap_or(SaveData {})
+    assert s.salvage == 70 && stars(s, 1, false) == 1 && stars(s, 2, false) == 0
+    let b = start(2, s)
+    b.phase = .Won
+    b.kills = 90
+    b.escaped = 3
+    b.best = 80
+    award(mut s, b)
+    assert stars(s, 2, false) == 3 && stars(s, 1, false) == 1
+    b.escaped += 1
+    b.best -= 1
+    award(mut s, b)
+    assert rating(b) == 1 && stars(s, 2, false) == 3
+}
+
+test "veteran stars and bonus are separate from the campaign" {
+    let g = new_game(SaveData { cleared: 5 })
+    g.mission = 4
+    g.veteran = true
+    deploy(mut g)
+    assert g.battle.veteran && boss_health(g.battle) == 40000
+    g.battle.phase = .Won
+    g.battle.best = 80
+    g.battle.kills = 202
+    award(mut g.save, g.battle)
+    assert stars(g.save, 4, true) == 3 && stars(g.save, 4, false) == 1
+    assert stars(g.save, 3, true) == 0 && g.save.salvage == 235 && valid(g.save)
+    let next = new_game(g.save)
+    next.mission = 4
+    deploy(mut next)
+    assert !next.battle.veteran && boss_health(next.battle) == 32000
+}
+
+test "veteran mode first appears after the fifth relay" {
+    let g = new_game(SaveData { cleared: 4 })
+    let f = RenderFrame { cam: camera(g, 1.77778) }
+    let click = InputState { x: 0.55, y: 0.06, clicked: 1 }
+    home(mut f, mut g, click)
+    assert !g.veteran
+    g.save.cleared = 5
+    home(mut f, mut g, click)
+    assert g.veteran
+}

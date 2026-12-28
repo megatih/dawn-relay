@@ -1,0 +1,217 @@
+namespace relay
+
+// The slab is centered at -0.157 and 0.32 thick. The curb begins at 7.265.
+priv const DECK_Y: f32 = 0.003
+priv const DECK_EDGE: f32 = 7.16
+
+@derive(Copy)
+priv struct Stride {
+    pairs: u64 = 3
+    scale: f32 = 1.0
+    span: f32 = 0.92
+    spacing: f32 = 0.61
+    cycle: f32 = 1.02
+    lift: f32 = 0.24
+    pad: f32 = 0.19
+}
+
+priv fn stride_for(k: Unit) -> Stride {
+    match k {
+        .Core | .Queen | .Wasp => return Stride { pairs:0 },
+        .Leviathan => return Stride { pairs:0, span:3.08, pad:0.5 },
+        .Colossus => return Stride { pairs:3, scale:3.52, span:3.71, spacing:1.82, cycle:3.31, lift:0.63, pad:0.79 },
+        .Cathedral => return Stride { pairs:4, scale:3.27, span:3.72, spacing:1.98, cycle:2.87, lift:0.62, pad:0.91 },
+        .Eater => return Stride { pairs:7, scale:2.9, span:3.47, spacing:1.43, cycle:2.5, lift:0.58, pad:0.62 },
+        _ => {},
+    }
+    let scale: f32 = match k {
+        .Drone => 0.92, .Brute => 1.44, .Elite => 1.22, .Spitter => 1.05, .Guardian => 1.22,
+        .Widow => 1.19, .Walker => 1.74, .Carrier => 1.53, .Ravager => 1.37, .Artillery => 1.32, _ => 1.0,
+    }
+    let pairs: u64 = match k { .Widow | .Carrier => 4, .Walker | .Skimmer => 2, _ => 3 }
+    let heavy = k == .Brute || k == .Guardian || k == .Walker || k == .Artillery
+    let span = scale * if k == .Widow { 1.18 } else if k == .Walker { 0.82 } else { 0.946 }
+    Stride { pairs, scale, span, spacing:scale * (if pairs == 4 { 0.49 } else if pairs == 2 { 0.93 } else { 0.61 }),
+        cycle:scale * (if heavy { 0.91 } else { 1.09 }), lift:scale * (if heavy { 0.165 } else { 0.237 }),
+        pad:scale * (if heavy { 0.265 } else { 0.181 }) }
+}
+
+priv fn lane_limit(k: Unit) -> f32 {
+    let s = stride_for(k)
+    if s.pairs == 0 && k != .Leviathan { return 6.5 }
+    std.num.min(6.5,DECK_EDGE - s.span - s.pad*0.83)
+}
+
+priv fn on_road(k: Unit,x: f32) -> f32 {
+    let limit = lane_limit(k)
+    bounded(x,-limit,limit)
+}
+
+priv fn spawn_enemy(mut b: Simulation, move e: Enemy) {
+    let unit = move e
+    unit.x = on_road(unit.kind,unit.x)
+    b.serial += 1
+    unit.id = b.serial
+    unit.arrival = if unit.z < -20.0 { 32+unit.id%13 } else if unit.z < -5.0 { 15 } else { 0 }
+    b.foes.push(move unit)
+}
+
+@derive(Copy)
+priv struct Foot {
+    x: f32 = 0.0, z: f32 = 0.0, lift: f32 = 0.0
+    px: f32 = 0.0, pz: f32 = 0.0, before: f32 = 0.0
+    swing: f32 = 0.0
+}
+
+priv struct Gait {
+    feet: [Foot; 14] = [Foot {}; 14]
+    active: bool = false
+    phase: f32 = 0.0
+    delta: f32 = 0.0
+    lean: f32 = 0.0
+    pace: f32 = 0.0
+    air: f32 = 0.0
+    last_air: f32 = 0.0
+    previous_x: f32 = 0.0
+    previous_z: f32 = 0.0
+    previous_age: u64 = 0
+}
+
+priv fn row_z(k: Unit,s: Stride,pair: u64) -> f32 {
+    let front: f32 = match k {
+        .Cathedral => 1.12, .Eater => 1.05, .Colossus => 1.64,
+        _ => (s.pairs.to_f32()-1.0)*s.spacing*0.5,
+    }
+    front-pair.to_f32()*s.spacing
+}
+
+priv fn leg_span(k: Unit,s: Stride,pair: u64) -> f32 {
+    s.span * match k {
+        .Eater => 1.0-pair.to_f32()*0.084,
+        .Cathedral => 1.0-pair.to_f32()*0.034,
+        _ => if pair == 0 || pair+1 == s.pairs { 0.945 } else { 1.0 },
+    }
+}
+
+priv fn foot_angle(k: Unit,pair: u64,side: f32) -> f32 {
+    (if k == .Eater { pair.to_f32()*0.32 } else if k == .Cathedral || k == .Carrier || k == .Widow {
+        pair.to_f32()*0.375
+    } else { pair.to_f32()*0.5 }) + (if side < 0.0 { 0.5 } else { 0.0 })
+}
+
+priv fn fract01(v: f32) -> f32 { v-std.f32.floor(v) }
+
+// Anchors are in road coordinates. Every planted foot follows its slab, even
+// when an enemy changes lanes or the scroll eases to a stop at the boss.
+priv fn walk(mut e: Enemy,scroll: f32) {
+    let s = stride_for(e.kind)
+    if e.kind == .Queen {
+        e.gait.lean += (bounded(-e.dx*3.76,-0.32,0.32)-e.gait.lean)*0.15
+    }
+    if s.pairs == 0 { return }
+    if visibility(e)==0.0 || (e.kind==.Phantom && e.age%120==0 && concealed(e)) {
+        e.gait.active = false
+        return
+    }
+    let fresh = !e.gait.active
+    if fresh {
+        e.gait.active = true
+        if e.gait.delta==0.0 { e.gait.phase = fract01((e.id%997).to_f32()*0.618034 + magnitude(e.x)*0.101 + magnitude(e.z)*0.033) }
+    }
+    let vx = e.dx
+    let vz = e.dz-scroll
+    let speed = std.f32.sqrt(vx*vx+vz*vz)
+    e.gait.last_air = e.gait.air
+    e.gait.air = if e.kind == .Widow && e.age >= 110 && e.age < 138 {
+        1.22*std.f32.sin((e.age-110).to_f32()*0.1122)
+    } else { 0.0 }
+    e.gait.lean += (bounded(vx*5.1,-0.86,0.86)-e.gait.lean)*0.22
+    e.gait.pace += (std.num.min(1.0,speed*16.0)-e.gait.pace)*0.23
+    e.gait.delta = std.num.min(0.23,speed/s.cycle)
+    e.gait.phase = fract01(e.gait.phase+e.gait.delta)
+    let reach = s.cycle/std.num.max(speed,0.046)
+    for j in 0..2*s.pairs {
+        let pair = j/2
+        let side: f32 = if j%2 == 0 { -1.0 } else { 1.0 }
+        let u = fract01(e.gait.phase+foot_angle(e.kind,pair,side))
+        let x = e.x+side*leg_span(e.kind,s,pair)
+        let z = e.z+row_z(e.kind,s,pair)
+        let p = e.gait.feet[j]
+        p.px = p.x
+        p.pz = p.z
+        p.before = p.lift
+        p.z += scroll
+        let edge = DECK_EDGE-s.pad*0.83
+        let progress = std.num.min(1.0,u/0.415)
+        let arc = 0.5-0.5*std.f32.cos(progress*3.141593)
+        let aim = if u < 0.415 { -0.2925-u+arc } else { 0.7075-u }
+        let dst_x = bounded(x+vx*reach*aim,-edge,edge)
+        let dst_z = z+vz*reach*aim
+        if fresh || e.gait.air > 0.0 || e.gait.last_air > 0.0 {
+            p.x = dst_x
+            p.z = dst_z
+            p.lift = e.gait.air*1.24
+            p.swing = 0.0
+        } else if u < 0.415 || p.swing > 0.0 {
+            // The two feet in a pair are exactly half a cycle apart.
+            // A landing resets to deck height before its partner takes off.
+            let previous = 0.5-0.5*std.f32.cos(p.swing*3.141593)
+            let mix = bounded((arc-previous)/std.num.max(0.00001,1.0-previous),0.0,1.0)
+            let remaining = 1.0-arc
+            let land_x = bounded(x+vx*reach*(aim+remaining),-edge,edge)
+            p.x += (land_x-p.x)*mix
+            p.z += (dst_z+vz*reach*remaining-p.z)*mix
+            p.swing = if progress < 1.0 { progress } else { 0.0 }
+            p.lift = s.lift*std.f32.sin(p.swing*3.141593)*std.num.min(1.0,e.gait.pace*2.9)
+        }
+        // A gravity field can carry the body past its support polygon in one
+        // tick. Release the trailing claw and draw it under the new hip.
+        let stretch = std.f32.sqrt((p.x-x)*(p.x-x)+(p.z-z)*(p.z-z))
+        let safe = s.scale*(if e.kind == .Eater { 0.36 } else { 0.58 })
+        if stretch > safe && e.gait.air <= 0.0 {
+            let ratio = safe/stretch
+            p.x = x+(p.x-x)*ratio
+            p.z = z+(p.z-z)*ratio
+            p.lift = std.num.max(p.lift,0.072*s.scale)
+            p.swing = std.num.max(0.8,p.swing)
+        }
+        if fresh {
+            p.px = p.x
+            p.pz = p.z
+            p.before = p.lift
+        }
+        e.gait.feet[j] = p
+    }
+}
+
+priv fn travel(mut b: Simulation) {
+    b.last_road = b.road
+    if b.freeze > 0 || b.hold || objective(b.mission) == .Siege { return }
+    let speed: f32 = 0.05
+    if boss_round(b) && b.tick >= length_ticks(b) {
+        let u = std.num.min(120,b.tick-length_ticks(b)).to_f32()/120.0
+        speed *= 0.5+0.5*std.f32.cos(u*3.141593)
+    }
+    b.road += speed
+}
+
+// The arrival clock is part of simulation time, including slow and freeze.
+priv fn visibility(e: Enemy) -> f32 {
+    let fade: f32 = if e.approached || e.arrival == 0 { 1.0 } else { std.num.min(1.0,e.age.to_f32()/e.arrival.to_f32()) }
+    if e.kind == .Phantom && e.z < -3.0 {
+        let phase = (e.age%120).to_f32()
+        let veil = bounded(std.num.min(phase-49.0,124.0-phase)/14.0,0.0,1.0)
+        return fade*std.num.max(veil,bounded((e.z+5.5)*0.4,0.0,1.0))
+    }
+    if e.kind == .Leviathan && e.age>=250 {
+        let phase = (e.age%330).to_f32()
+        if phase>250.0 { return bounded((276.0-phase)/20.0,0.0,1.0) }
+        return std.num.min(1.0,phase/17.0)
+    }
+    if e.kind == .Digger { return bounded((e.age.to_f32()-91.0)/18.0,0.0,1.0) }
+    fade
+}
+
+priv fn deploy_child(mut b: Simulation,e: Enemy,kind: Unit,offset: f32,hp: u64) {
+    spawn_enemy(mut b,Enemy { kind,hp,x:e.x+offset*0.16,z:e.z-0.44,flight:offset*0.84 })
+}

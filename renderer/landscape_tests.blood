@@ -1,0 +1,26 @@
+namespace relay
+
+test "passing rocks translate without spinning and scenery freezes with the simulation" {
+    let g = new_game(SaveData {})
+    deploy(mut g)
+    let a = RenderFrame { cam: camera(g, 1.77778) }
+    let b = RenderFrame { cam: camera(g, 1.77778) }
+    environment(mut a, 2, 0.0)
+    environment(mut b, 2, 0.12)
+    let checked: u64 = 0
+    for before in a.objects {
+        if (before.kind < 116 || before.kind > 121) && (before.kind<138 || before.kind>149) { continue }
+        for after in b.objects {
+            if before.kind == after.kind && before.x == after.x && before.w == after.w &&
+                magnitude(after.z - before.z - 0.12) < 0.001 {
+                assert before.yaw == after.yaw && before.pitch == after.pitch && before.roll == after.roll
+                checked += 1
+                break
+            }
+        }
+    }
+    assert checked > 250
+    g.screen = .Pause
+    update(mut g, InputState { elapsed: 0.05 })
+    assert camera(g, 1.77778).time == a.cam.time
+}

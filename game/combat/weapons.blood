@@ -1,0 +1,368 @@
+namespace relay
+
+@derive(Copy, Eq)
+priv enum Weapon { Carbine, Scatter, Rotary, Burst, Rail, Arc, Plasma, Missile, Flechette, Cryo, Disc, Thermite, Fusion, Singularity }
+
+priv fn weapon(id: u64) -> Weapon {
+    match id {
+        0 => .Carbine, 1 => .Scatter, 2 => .Rotary, 3 => .Burst,
+        4 => .Rail, 5 => .Arc, 6 => .Plasma, 7 => .Missile, 8 => .Flechette, 9 => .Cryo,
+        10 => .Disc, 11 => .Thermite, 12 => .Fusion, _ => .Singularity,
+    }
+}
+
+priv fn weapon_name(w: Weapon) -> str {
+    match w {
+        .Flechette => "Flechette repeater", .Cryo => "Cryogenic projector", .Disc => "Disc launcher",
+        .Thermite => "Thermite mortar", .Fusion => "Fusion lance", .Singularity => "Singularity cannon",
+        .Carbine => "Assault carbine", .Scatter => "Scattergun", .Rotary => "Rotary cannon",
+        .Burst => "Burst rifle", .Rail => "Railgun", .Arc => "Arc rifle",
+        .Plasma => "Plasma cannon", .Missile => "Missile launcher",
+    }
+}
+
+priv fn role_name(r: u64) -> str {
+    match r {
+        6 => "Drone operator", 7 => "Demolitionist", 8 => "Cryo trooper", 9 => "Commander",
+        1 => "Heavy gunner", 2 => "Marksman", 3 => "Grenadier", 4 => "Medic", 5 => "Engineer", _ => "Rifleman",
+    }
+}
+
+priv fn shield_name(k: u64) -> str {
+    match k {
+        5 => "Absorption", 6 => "Cryo barrier", 7 => "Fortress",
+        1 => "Regenerator", 2 => "Reflector", 3 => "Discharge", 4 => "Phase veil", _ => "Bulwark",
+    }
+}
+
+priv fn role(kit: Kit, i: u64) -> u64 {
+    match i { 0 => kit.first, 1 => kit.second, 2 => kit.third, _ => 0 }
+}
+
+priv fn assigned(kit: Kit, i: u64) -> Weapon {
+    job_weapon(kit,role(kit,i))
+}
+
+priv fn job_weapon(kit: Kit, job: u64) -> Weapon {
+    match job {
+        1 => .Rotary, 2 => .Rail, 3 => .Plasma, 4 => .Carbine, 5 => .Arc, 6 => .Flechette, 7 => .Thermite, 8 => .Cryo, 9 => .Disc, _ => weapon(kit.gun),
+    }
+}
+
+priv fn interval(w: Weapon, spin: u64, sequence: u64) -> u64 {
+    match w {
+        .Flechette => if sequence % 9 == 8 { 14 } else { 2 },
+        .Cryo => 6, .Disc => 24, .Thermite => 40, .Fusion => 75, .Singularity => 150,
+        .Carbine => 12, .Scatter => 30, .Rotary => 10 - std.num.min(6, spin / 2),
+        .Burst => if sequence % 3 == 2 { 19 } else { 3 }, .Rail => 50, .Arc => 22,
+        .Plasma => 40, .Missile => 120,
+    }
+}
+
+priv fn gun_damage(w: Weapon, p: u64) -> u64 {
+    match w {
+        .Flechette => p * 2 / 5, .Cryo => p * 3 / 4, .Disc => p * 2,
+        .Thermite => p * 4, .Fusion => p * 14, .Singularity => p * 26,
+        .Carbine => p, .Scatter => p, .Rotary => p * 3 / 5,
+        .Burst => p * 4 / 5, .Rail => p * 6, .Arc => p * 3 / 2,
+        .Plasma => p * 3, .Missile => p * 6,
+    }
+}
+
+priv fn barrel_reach(w: Weapon) -> f32 {
+    match w { .Rail | .Fusion => 1.33, .Rotary => 1.12, .Scatter | .Missile => 0.72, _ => 0.87 }
+}
+
+priv fn shot_color(w: Weapon) -> u32 {
+    match w {
+        .Flechette => 0xffdc9a, .Cryo => 0x61edff, .Disc => 0x7affb7, .Thermite => 0xff6116,
+        .Fusion => 0xffdd79, .Singularity => 0xbc88ff,
+        .Carbine => 0xffb64e, .Scatter => 0xff732e, .Rotary => 0xffcf73,
+        .Burst => 0x7dfcb8, .Rail => 0x54e5ff, .Arc => 0x9c9aff,
+        .Plasma => 0x40ffce, .Missile => 0xff6936,
+    }
+}
+
+priv fn cue_id(w: Weapon) -> u64 {
+    match w {
+        .Flechette => 13, .Cryo => 14, .Disc => 15, .Thermite => 16, .Fusion => 17, .Singularity => 18,
+        .Carbine => 0, .Scatter => 1, .Rotary => 2, .Burst => 3,
+        .Rail => 4, .Arc => 5, .Plasma => 6, .Missile => 7,
+    }
+}
+
+priv struct Gunner {
+    identity: u64 = 0
+    job: u64 = 0
+    shift_x: f32 = 0.0
+    shift_z: f32 = 0.0
+    march: March = March {}
+    ready: u64 = 0
+    last: u64 = 0
+    spin: u64 = 0
+    shots: u64 = 0
+    aim: f32 = 0.0
+}
+
+priv fn height_of(e: Enemy) -> f32 {
+    match e.kind {
+        .Cathedral => 3.2, .Eater => 2.55, .Walker | .Carrier | .Artillery => 1.4,
+        .Colossus => 2.75, .Queen => 4.0, .Leviathan => 2.1, .Wasp => 2.24,
+        .Guardian | .Brute | .Core => 1.12, .Elite => 0.91, _ => 0.68,
+    }
+}
+
+priv fn concealed(e: Enemy) -> bool {
+    visibility(e)<0.62 || (e.approached && e.age*100<62*e.arrival)
+}
+
+priv fn nearest(b: Simulation, x: f32, reach: f32, range: f32, skip: u64) -> u64 {
+    let target = b.foes.len()
+    let best: f32 = 100.0
+    for i in 0..b.foes.len() {
+        let e = b.foes[i]
+        if e.hp == 0 || e.z > 2.75 || e.id == skip || (e.z < -range && (!boss_unit(e.kind) || e.z < -14.0)) || concealed(e) { continue }
+        let dx = magnitude(x - e.x)
+        if dx > reach + (if boss_unit(e.kind) { 1.7 } else { 0.0 }) { continue }
+        let key = boss_unit(e.kind) || e.kind == .Core || e.kind == .Weaver || e.kind == .Healer ||
+            e.kind == .Carrier || e.kind == .Artillery || e.kind == .Harvester
+        let bonus: f32 = if b.priority && key { 16.0 } else if b.radar > 0 && key { 2.0 } else { 0.0 }
+        let score = dx * 0.85 - e.z - bonus + (if e.pending >= e.hp { 38.0 } else { 0.0 })
+        if score < best {
+            target = i
+            best = score
+        }
+    }
+    target
+}
+
+priv fn identify(mut b: Simulation) {
+    for e in mut b.foes {
+        if e.id == 0 {
+            b.serial += 1
+            e.id = b.serial
+        }
+    }
+}
+
+priv fn fire_at(mut b: Simulation, i: u64, owner: u64, x: f32, y: f32, z: f32, w: Weapon, damage: u64, spread: f32) {
+    let e = b.foes[i]
+    let travel: f32 = match w {
+        .Missile | .Thermite => 1.25, .Plasma | .Singularity => 1.03, .Rail | .Arc | .Fusion | .Cryo => 0.09, _ => 0.42,
+    }
+    let duration = 1 + (magnitude(e.z - z) * travel).to_u64()
+    let hot = b.overdrive > 0
+    let dmg = if hot { damage * 2 } else { damage }
+    let blast = w == .Thermite || w == .Singularity || b.blast > 0 || w == .Missile || w == .Plasma
+    let pierce = w == .Fusion || b.pierce > 0 || w == .Rail
+    b.foes[i].pending += dmg
+    b.traces.push(Trace { soldier: owner, target: e.id, from: x, origin_y: y, origin_z: z,
+        x: e.x + spread, z: e.z, target_y: height_of(e), gun: w, damage: dmg, spread,
+        life: duration, duration, blast, pierce, hot })
+    b.extra = b.extra | cue(cue_id(w))
+}
+
+priv fn volley(mut b: Simulation) {
+    if b.foes.is_empty() { return }
+    identify(mut b)
+    for soldier in 0..b.crew {
+        if b.gunners[soldier].ready > b.tick { continue }
+        let a = b.gunners[soldier].clone()
+        let w = job_weapon(b.kit,a.job)
+        let pos = roster_position(b,b.x,soldier)
+        let lane: f32 = match w { .Scatter => 3.4, .Rail => 3.6, .Missile => 4.4, _ => 2.9 }
+        let range: f32 = match w { .Scatter => 8.0, .Rail | .Missile | .Fusion | .Thermite | .Singularity => 19.0, _ => 14.0 }
+        let target = nearest(b, pos.x, lane, range, 0)
+        if target == b.foes.len() { continue }
+        if b.tick > a.last + 24 { a.spin = 0 }
+        let e = b.foes[target]
+        let muzzle = pos.x + 0.33
+        let origin = pos.z - barrel_reach(w)
+        let n: u64 = match w { .Scatter => 5, .Missile => 3, _ => 1 }
+        let damage = gun_damage(w, b.power + b.training)
+        for j in 0..n {
+            let spread: f32 = if w == .Scatter { (j.to_f32() - 2.0) * 0.45 } else { 0.0 }
+            let index = if w == .Missile && j > 0 { nearest(b, pos.x, lane, range, 0) } else { target }
+            let port = if w == .Missile { (j.to_f32() - 1.0) * 0.19 } else { 0.0 }
+            fire_at(mut b, index, soldier, muzzle + port, 0.99, origin, w, damage, spread)
+        }
+        let cycle = interval(w, a.spin, a.shots)
+        let pace: u64 = if b.haste > 0 { 65 } else { 100 }
+        let delay = std.num.max(2, cycle * b.delay * pace * (if b.command { 85 } else { 100 }) / 120000)
+        a.ready = b.tick + delay
+        a.spin += 1
+        a.last = b.tick
+        a.shots += 1
+        a.aim = bounded((e.x - pos.x) / std.num.max(1.0, pos.z - e.z), -0.68, 0.68)
+        b.gunners[soldier] = move a
+        if soldier == 0 { b.sound = b.sound | salvo_cue(b.power, b.crew) }
+    }
+}
+
+priv fn wound(mut b: Simulation, i: u64, amount: u64, piercing: bool) {
+    let e = b.foes[i].clone()
+    if e.hp == 0 || concealed(e) { return }
+    let dmg = amount
+    if (b.freeze > 0 || e.chill > 0) && piercing { dmg += amount / 2 }
+    if e.kind == .Walker && e.plates > 0 && !piercing && e.chill == 0 {
+        e.plates -= 1
+        dmg = 1 + dmg / 4
+        if e.plates == 0 { b.extra = b.extra | cue(21) }
+    }
+    if b.weaving && e.kind != .Weaver && !piercing && !boss_unit(e.kind) {
+        for w in b.foes {
+            if w.kind == .Weaver && !concealed(w) && w.hp > 0 && magnitude(w.x-e.x)+magnitude(w.z-e.z)<4.0 {
+                dmg = 1 + dmg / 2
+                break
+            }
+        }
+    }
+    if e.kind == .Guardian && !piercing && b.freeze == 0 && e.age % 140 < 94 { dmg = 1 + dmg / 3 }
+    if boss_unit(e.kind) {
+        let weak = e.age % 240 > 159 || b.freeze > 0
+        if weak {
+            // Reward tracking the first exposed core with starter equipment.
+            let lesson = first_encounter(b)
+            dmg += if lesson { dmg } else { dmg/2 }
+        }
+        let section = (boss_health(b) + 2) / 3
+        let after = e.hp - std.num.min(dmg, e.hp)
+        if (e.hp - 1) / section > (std.num.max(1, after) - 1) / section && after > 0 {
+            e.plates = (after - 1) / section
+            let side: f32 = if after > section { -1.0 } else { 1.0 }
+            b.bursts.push(Burst { x: e.x + side * 2.8, z: e.z, color: 0xff7826, scale: 2.2 })
+            inform(mut b, "Armor shattered  •  Core exposed")
+            b.extra = b.extra | cue(9)
+        }
+        b.boss_hp = after
+    }
+    e.hp -= std.num.min(dmg, e.hp)
+    e.flash = 3
+    b.foes[i] = move e
+}
+
+priv fn impact(mut b: Simulation, r: Trace, index: u64) {
+    let tint = shot_color(r.gun)
+    if r.gun == .Thermite || r.gun == .Singularity {
+        let gravity = r.gun == .Singularity
+        zone(mut b, r.x, r.z, if gravity { 2 } else { 1 }, if gravity { 52 } else { 150 }, r.damage)
+    }
+    if r.blast || r.hot || r.gun == .Rail {
+        let size: f32 = if r.blast { 1.08 } else { 0.48 }
+        b.bursts.push(Burst { x: r.x, z: r.z, color: tint, scale: size })
+        if r.blast {
+            b.extra = b.extra | cue(8)
+            if r.damage >= 100 && b.tremor == 0 { b.tremor = 5 }
+        }
+    }
+    if index < b.foes.len() && (magnitude(r.spread) <= 0.6 || boss_unit(b.foes[index].kind)) {
+        wound(mut b, index, r.damage, r.pierce)
+        if r.gun == .Plasma || r.gun == .Thermite { b.foes[index].burn = 80 }
+        if r.gun == .Cryo { b.foes[index].chill = 96 }
+        if r.gun == .Fusion && r.soldier < 24 { b.tremor = std.num.max(3,b.tremor) }
+    }
+    let chains: u64 = if r.gun == .Disc { 5 } else if r.gun == .Arc { if b.mission == 5 || b.mission == 11 || b.mission == 15 { 5 } else { 3 } } else if b.ricochet { 1 } else { 0 }
+    if !r.blast && !r.pierce && chains == 0 && r.gun != .Scatter { return }
+    let ax = r.x
+    let az = r.z
+    for j in 0..b.foes.len() {
+        if j == index || b.foes[j].hp == 0 || concealed(b.foes[j]) { continue }
+        let other = b.foes[j]
+        let dx = other.x - r.x
+        let dz = other.z - r.z
+        if r.blast && dx * dx + dz * dz <= 8.4 {
+            wound(mut b, j, r.damage * 2 / 3, false)
+            if r.gun == .Plasma { b.foes[j].burn = 80 }
+        } else if r.pierce && magnitude(dx) < 0.95 && dz < 0.0 && dz > -11.0 {
+            wound(mut b, j, r.damage, true)
+        } else if r.gun == .Scatter && magnitude(dx) < 0.65 && magnitude(dz) < 1.2 {
+            wound(mut b, j, r.damage, false)
+        } else if chains > 0 && magnitude(other.x - ax) + magnitude(other.z - az) < 5.7 {
+            chains -= 1
+            wound(mut b, j, r.damage * 3 / 4, false)
+            b.traces.push(Trace { from: ax, origin_z: az, soldier: 30, x: other.x, z: other.z,
+                target_y: height_of(other), gun: r.gun, life: 6, duration: 6 })
+            ax = other.x
+            az = other.z
+        }
+    }
+}
+
+priv fn resolve_kills(mut b: Simulation) {
+    let i = b.foes.len()
+    while i > 0 {
+        i -= 1
+        if b.foes[i].hp > 0 { continue }
+        let e = b.foes[i].clone()
+        discard_at(mut b.foes, i)
+        record_kill(mut b)
+        b.seen = b.seen | cue(species(e.kind))
+        if e.kind == .Harvester { b.cargo += 10 }
+        if e.burn > 0 && (e.kind == .Bomber || e.kind == .Artillery) {
+            zone(mut b, e.x,e.z,1,60,128)
+        }
+        let large = boss_unit(e.kind) || e.kind == .Brute || e.kind == .Guardian || e.kind == .Core
+        b.bursts.push(Burst { x: e.x, z: e.z, color: if b.freeze > 0 { 0x7eeaff } else { 0xffad48 },
+            scale: if large { 1.62 } else { 0.86 } })
+        b.sound = b.sound | cue(1)
+        if large { b.extra = b.extra | cue(9) }
+        if e.kind == .Core { b.destroyed += 1 }
+        if (e.kind == .Splitter || (e.kind == .Carrier && e.age > 120)) && b.freeze == 0 {
+            for d in [-0.62f32, 0.62f32] {
+                deploy_child(mut b,e,.Drone,d,14)
+            }
+        }
+        if boss_unit(e.kind) {
+            b.tremor = 18
+            b.finale = 105
+            b.defeated_at = b.tick
+            e.flash = 0
+            b.fallen = move e
+            b.hazards.clear()
+            b.zones.clear()
+            b.foes.clear()
+            b.horizon.groups.clear()
+            b.traces.clear()
+            return
+        }
+    }
+}
+
+// Stable identities survive packed-vector removal. A rocket can reacquire
+// a target. Other rounds finish the original trajectory if a target dies.
+priv fn advance_shots(mut b: Simulation) {
+    let i = b.traces.len()
+    while i > 0 {
+        i -= 1
+        let r = b.traces[i].clone()
+        r.life -= 1
+        let target = b.foes.len()
+        if r.target != 0 {
+            for j in 0..b.foes.len() {
+                if b.foes[j].id == r.target && b.foes[j].hp > 0 {
+                    target = j
+                    break
+                }
+            }
+            if target == b.foes.len() && r.gun == .Missile {
+                target = nearest(b, r.x, 4.5, 19.0, 0)
+                if target < b.foes.len() {
+                    r.target = b.foes[target].id
+                    b.foes[target].pending += r.damage
+                }
+            }
+            if target < b.foes.len() {
+                let e = b.foes[target]
+                r.x = e.x + r.spread
+                r.z = e.z
+                r.target_y = height_of(e)
+                if r.life == 0 { b.foes[target].pending -= std.num.min(r.damage, e.pending) }
+            }
+        }
+        if r.life == 0 {
+            discard_at(mut b.traces, i)
+            if r.damage > 0 { impact(mut b, r, target) }
+        } else { b.traces[i] = move r }
+    }
+    resolve_kills(mut b)
+}

@@ -1,0 +1,51 @@
+namespace relay
+
+priv fn stationary(b: Simulation) -> bool {
+    b.hold || objective(b.mission)==.Siege
+}
+
+// Reserve the final approach in road coordinates. A pulse can leave the
+// installation farther ahead. The victory camera covers that remaining gap.
+priv fn anchor_terminal(mut b: Simulation) {
+    if b.terminal<=0.0 || b.range_mode || stationary(b) { return }
+    let limit = length_ticks(b)
+    let distance = (limit-std.num.min(b.tick,limit)).to_f32()*0.05+if boss_round(b) { 26.0 } else { 5.5 }
+    if distance<=105.0 { b.terminal = -distance-b.road }
+}
+
+priv fn terminal_z(b: Simulation,scroll: f32) -> f32 {
+    if stationary(b) { return if boss_round(b) { -25.0 } else { -16.5 } }
+    if b.terminal>0.0 { return -125.0 }
+    b.terminal+scroll
+}
+
+priv fn destination(b: Simulation,done: bool) -> str {
+    if b.hold { return if done { "PERIMETER SECURED" } else { "RELAY PERIMETER" } }
+    match objective(b.mission) {
+        .Advance => if done { "RELAY ONLINE" } else { "RELAY STATION" },
+        .Escort => if done { "CONVOY SECURED" } else { "TRANSPORT TERMINAL" },
+        .Siege => if done { "DEFENSES RESTORED" } else { "COLONY PERIMETER" },
+        .Intercept => if done { "SECTOR SEALED" } else { "BORDER CHECKPOINT" },
+        .Sabotage => if done { "INSTALLATION OFFLINE" } else { "EXTRACTION ZONE" },
+        .Boss => if done { "RELAY RECLAIMED" } else { "ENEMY STRONGHOLD" },
+    }
+}
+
+priv fn secure(mut b: Simulation) {
+    b.secured += 1
+    b.last_road = b.road
+    b.prev_x = b.x
+    b.x += bounded(-b.x,-0.052,0.052)
+    let u = bounded((b.secured.to_f32()-74.0)/92.0,0.0,1.0)
+    if !stationary(b) && !boss_round(b) {
+        b.road += 0.025*(1.0+std.f32.cos(u*3.141593))
+    }
+    for i in 0..b.crew {
+        b.gunners[i].shift_x *= 0.76
+        b.gunners[i].shift_z *= 0.76
+    }
+    march(mut b,b.road-b.last_road)
+    if b.secured==54 {
+        for i in 0..b.down.len() { b.down[i] = 0 }
+    }
+}

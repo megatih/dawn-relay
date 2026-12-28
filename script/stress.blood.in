@@ -1,0 +1,39 @@
+pub fn main() -> u8 {
+    provide { Platform, std.sys.Host } {
+        if Platform.open() != 0 { return 1 }
+        prepare_audio()
+        let input = InputState {}
+
+        for i in 0..6 {
+            let g = new_game(SaveData { cleared:25, lab:4, barracks:4, arsenal:4,
+                kit:Kit { gun:if i == 4 { 7 } else { 5 }, shield:6, first:3, second:5, third:6 } })
+            g.mission = match i { 0 | 2 => 0, 1 => 19, 3 => 18, 4 => 11, _ => 24 }
+            deploy(mut g)
+            g.battle.run_in = 0
+            if i == 1 || i == 5 { g.battle.tick = 4799 }
+            g.battle.crew = 24
+            g.battle.shields = 10
+            g.battle.power = 33
+            for j in 0..(if i == 4 { 480u64 } else { 240u64 }) {
+                if Platform.next(mut input) == 0 { return 1 }
+                g.cue = 0
+                g.extra = 0
+                if i == 4 && j%18 == 0 {
+                    for n in 0..16 {
+                        g.battle.foes.push(Enemy { kind:.Drone,hp:1,x:(n%8).to_f32()-3.5,z:-7.0-(n/8).to_f32()*2.0 })
+                    }
+                }
+                g.target = 1.7*std.f32.sin(j.to_f32()*0.018)
+                update(mut g,InputState { elapsed:1.0/60.0 })
+
+                let f = RenderFrame { cam:camera(g,1.777778) }
+                draw(mut f,mut g,InputState { elapsed:1.0/60.0 })
+                score_state(mut g,1.0/60.0)
+                Platform.score(g.suite,g.intensity,g.battle.x*0.085)
+                Platform.draw(f.cam,f.objects,f.effects,f.panels,f.labels.view_of(),g.cue,g.extra,0.0,0.0)
+            }
+        }
+        for k in 0..5 { if Platform.next(mut input) == 0 { break } }
+    }
+    0
+}

@@ -1,0 +1,159 @@
+// Exercise the player-facing screens at 60 Hz. Record native frames at milestones.
+// No direct equipment grants, victory flags, level unlocks or combat state edits.
+priv fn flush_walk(mut g: GameState,dir: str,n: u64) needs { std.sys.Fs } {
+    let result = try store_changes(mut g,dir,202612280000+n)
+    assert !result.is_err()
+}
+
+priv fn snap_walk(mut g: GameState,mut log: str,tag: str) needs { Platform } {
+    log = "$log${g.mission+1},$tag,${g.battle.tick},${g.battle.boss_hp}\n"
+    show_player(mut g,InputState {})
+}
+
+priv fn equip_walk(mut g: GameState,n: u64,i: u64) {
+    click_at(mut g,260.0+n.to_f32()*95.0,192.0)
+    click_at(mut g,315.0+(i/7).to_f32()*288.0,268.0+(i%7).to_f32()*51.0)
+    assert slot(g.save.kit,g.tab)==i
+}
+
+priv fn build_walk(mut g: GameState,p: u64,id: u64) {
+    click_at(mut g,510.0,115.0)
+    assert g.screen==.Build
+    let pos = plot_pos(p)
+    let pt = project(camera(g,1.777778),pos.x,0.4,pos.z)
+    click_at(mut g,pt.x,pt.y)
+    assert g.plot==p
+    click_at(mut g,if id>=13 { 1310.0 } else { 1150.0 },193.0)
+    let from: u64 = if id>=13 { 13 } else { 4 }
+    click_at(mut g,1230.0,245.0+(id-from).to_f32()*46.0)
+    click_at(mut g,1230.0,683.0)
+    assert site(g.save.grid,p)==id
+    player_input(mut g,InputState { pause:1 })
+}
+
+pub fn main() -> u8 {
+    provide { Platform,std.sys.Host } {
+        if Platform.open()!=0 { return 1 }
+        prepare_audio()
+        let dir = std.sys.Env.var("RELAY_AUDIT") ?? "walk-${Platform.date()}"
+        if !(std.sys.Fs.read_text("$dir/progress.json") ?? "").is_empty() { return 2 }
+        let g = launch(dir)
+        let enter = InputState { enter:1 }
+        let log = ""
+        let csv = "mission,name,combat_ticks,boss_ticks,crew,shield,hits,escaped,kills,streak,gates,integrity,targets,rescues,stars,bank\n"
+        update(mut g,InputState { elapsed:0.6 })
+        snap_walk(mut g,mut log,"title")
+        player_input(mut g,enter)
+        snap_walk(mut g,mut log,"slots")
+        player_input(mut g,enter)
+        flush_walk(mut g,dir,1)
+        assert g.screen==.Intro
+        update(mut g,InputState { elapsed:1.2 })
+        snap_walk(mut g,mut log,"intro")
+        player_input(mut g,enter)
+        for m in 0..25 {
+            assert g.screen==.Colony && g.mission==m && g.save.cleared==m
+            update(mut g,InputState { elapsed:0.55 })
+            snap_walk(mut g,mut log,"colony")
+            if m>2 {
+                click_at(mut g,720.0,115.0)
+                assert g.screen==.Loadout
+                let gun: u64 = if g.save.arsenal>=3 { 5 } else { 2 }
+                let role2: u64 = if g.save.barracks==4 { 5 } else { 3 }
+                let shield: u64 = if g.save.lab==4 { 7 } else { 1 }
+                equip_walk(mut g,0,gun)
+                equip_walk(mut g,1,2)
+                equip_walk(mut g,2,role2)
+                if g.save.barracks==4 { equip_walk(mut g,3,6) }
+                equip_walk(mut g,4,shield)
+                click_at(mut g,1144.0,662.0)
+                assert g.screen==.Colony && valid(g.save)
+            }
+            player_input(mut g,enter)
+            assert g.screen==.Flight && g.save.checkpoint==m+1
+            flush_walk(mut g,dir,2+m*2)
+            let loaded = read_save(dir)
+            assert loaded.checkpoint==m+1 && loaded.cleared==m
+            let backup = try write_save("$dir/level-${m+1}",loaded)
+            assert !backup.is_err()
+            let detailed = m==0 || m==5 || m==6 || m==7 || m==8 || m==16 || m%5==4
+            let first = true
+            for frame in 0..13200 {
+                if g.screen==.Arrival {
+                    update(mut g,InputState { elapsed:1.0/60.0 })
+                    if g.battle.secured==135 { snap_walk(mut g,mut log,"arrival") }
+                    if g.screen!=.Arrival { break }
+                    continue
+                }
+                let b = g.battle
+                let x = if m==16 && b.convoy_z<3.0 && b.convoy_z > -3.0 { b.convoy_x } else { frontier_pilot(b) }
+                let c = camera(g,1.777778)
+                let px = project(c,x,0.0,3.0).x/c.width
+                update(mut g,InputState { elapsed:1.0/60.0,moved:1,x:px,y:0.5,priority:if frame==0 { 1 } else { 0 },
+                    pulse:if frame%120==0 { 1 } else { 0 },heavy:if b.heavy==100 { 1 } else { 0 } })
+                if g.screen==.Arrival {
+                    flush_walk(mut g,dir,3+m*2)
+                    assert read_save(dir).cleared==m+1
+                    continue
+                }
+                if g.screen!=.Flight { break }
+                if g.battle.boss_hp>0 && (first || g.battle.tick%120==0) {
+                    snap_walk(mut g,mut log,"boss")
+                    first = false
+                } else if g.battle.finale==48 {
+                    snap_walk(mut g,mut log,"collapse")
+                } else if frame==595 || (detailed && (frame==44 || frame==195 || frame%900==899)) {
+                    snap_walk(mut g,mut log,"battle")
+                }
+            }
+            let b = g.battle
+            let won = b.phase==.Won
+            let boss_ticks = if b.defeated_at>length_ticks(b) { b.defeated_at-length_ticks(b) } else { 0u64 }
+            csv = "$csv${m+1},${mission_name(m)},${b.tick},$boss_ticks,${b.crew},${b.shields},${b.hits},${b.escaped},${b.kills},${b.best},${b.gates},${b.integrity},${b.destroyed},${b.rescued},${rating(b)},${g.save.salvage}\n"
+            update(mut g,InputState { elapsed:1.7 })
+            snap_walk(mut g,mut log,if m==24 { "ending" } else { "report" })
+            let stats = try std.sys.Fs.write_atomic("campaign.csv",csv)
+            let shots = try std.sys.Fs.write_atomic("frames.csv",log)
+            assert !stats.is_err() && !shots.is_err()
+            assert won && g.save.cleared==m+1 && g.save.checkpoint==0
+            if m<24 {
+                assert g.screen==.Report
+                click_at(mut g,562.0,521.0)
+                if m==6 {
+                    build_walk(mut g,11,9)
+                    build_walk(mut g,13,10)
+                }
+                if m==10 {
+                    build_walk(mut g,2,4)
+                    build_walk(mut g,17,13)
+                }
+                for i in 0..3 {
+                    let l = level(g.save,i)
+                    if l>=4 || cost(l)>g.save.salvage { continue }
+                    for p in 0..plots(g.save) {
+                        if site(g.save.grid,p)!=i+1 { continue }
+                        let pt = badge_at(camera(g,1.777778),p)
+                        click_at(mut g,pt.x,pt.y)
+                        assert g.screen==.Facility
+                        click_at(mut g,720.0,521.0)
+                        assert level(g.save,i)==l+1
+                        player_input(mut g,InputState { pause:1 })
+                        break
+                    }
+                }
+            }
+            flush_walk(mut g,dir,3+m*2)
+            assert read_save(dir).cleared==m+1
+        }
+        assert g.screen==.Ending
+        update(mut g,InputState { elapsed:3.1 })
+        snap_walk(mut g,mut log,"signal")
+        player_input(mut g,InputState { elapsed:2.4 })
+        assert g.screen==.Summary
+        update(mut g,InputState { elapsed:0.5 })
+        snap_walk(mut g,mut log,"summary")
+        let shots = try std.sys.Fs.write_atomic("frames.csv",log)
+        assert !shots.is_err()
+    }
+    0
+}

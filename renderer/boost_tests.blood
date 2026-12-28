@@ -1,0 +1,42 @@
+namespace relay
+
+test "nine different emblems are projected above the crew with unique upgrade cues" {
+    let g = new_game(SaveData {})
+    deploy(mut g)
+    let icons: u64 = 0
+    for kind in [Bonus.Troops,.Power,.Shield,.Cargo,.Rapid,.Explosive,.Pierce,.Specialist,.Overdrive] {
+        let b = start(0,SaveData {})
+        collect(mut b,kind)
+        assert b.extra == cue(32+emblem(kind)) && (icons & b.extra)==0
+        icons = icons | b.extra
+        for x in [-6.0f32,6.0] {
+            g.battle.x = x
+            g.battle.prev_x = x
+            let f = RenderFrame { cam:camera(g,1.5),quiet:x<0.0 }
+            b.gain_ticks = 40
+            boost(mut f,b,x)
+            assert f.objects.len()==3 && f.objects[2].kind==150+emblem(kind).to_u32()
+            assert f.objects[2].y>4.0
+            assert f.panels[0].x>=0.0 && f.panels[0].x+f.panels[0].w<=f.cam.width
+            assert f.panels[0].y>100.0
+        }
+    }
+}
+
+test "entrances become readable before damage for each species" {
+    for j in 0..26 {
+        let b = start(0,SaveData {})
+        let k = specimen(j)
+        spawn_enemy(mut b,Enemy { kind:k,x:0.0,z:-29.0,hp:100 })
+        assert visibility(b.foes[0])==0.0 && nearest(b,0.0,10.0,50.0,0)==1
+        wound(mut b,0,200,true)
+        assert b.foes[0].hp==100
+        for t in 0..115 {
+            let e = b.foes[0].clone()
+            e.age = t
+            assert visibility(e)>=0.0 && visibility(e)<=1.0
+        }
+        b.foes[0].age = 108
+        assert !concealed(b.foes[0])
+    }
+}

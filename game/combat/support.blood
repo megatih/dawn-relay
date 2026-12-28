@@ -1,0 +1,113 @@
+namespace relay
+
+priv fn core_goal(b: Simulation) -> u64 { if b.expedition { 2 } else { 4 } }
+
+priv fn breach(mut b: Simulation, e: Enemy) -> u64 {
+    let obj = objective(b.mission)
+    if b.hold || obj == .Escort || obj == .Siege || obj == .Intercept {
+        let loss: u64 = if obj == .Intercept { 2 } else if b.hold || obj == .Siege { 3 } else { 2 }
+        b.integrity -= std.num.min(loss, b.integrity)
+        if b.integrity == 0 { b.phase = .Lost }
+        if b.hold || obj == .Siege {
+            let column = bounded((e.x + 7.5) / 3.0, 0.0, 4.0).to_u64()
+            for row in 0..5 {
+                let p = column + row * 5
+                if p != 7 && defense(site(b.grid, p)) && b.down[p] == 0 {
+                    b.down[p] = 540
+                    let rate = 60*(1+b.repair)
+                    let seconds = (b.down[p]+rate-1)/rate
+                    inform(mut b, "${building(site(b.grid,p))} offline  •  $seconds s")
+                    return site(b.grid,p)
+                }
+            }
+        }
+    }
+    0
+}
+
+priv fn tower_x(p: u64) -> f32 { ((p % 5).to_f32() - 2.0) * 3.15 }
+
+@derive(Copy)
+priv struct Mount {
+    yaw: f32 = 0.0
+    last: u64 = 0
+}
+
+priv fn emplacement_z(p: u64) -> f32 { 2.86 + row_of(p).to_f32() * 0.84 }
+
+priv fn barrel_length(k: u64) -> f32 {
+    match k { 9 => 1.27, 10 => 0.88, 14 => 1.81, 15 => 0.99, _ => 0.51 }
+}
+
+priv fn field_support(mut b: Simulation) {
+    if b.haste > 0 { b.haste -= 1 }
+    if b.pierce > 0 { b.pierce -= 1 }
+    if b.blast > 0 { b.blast -= 1 }
+    if b.overdrive > 0 { b.overdrive -= 1 }
+    b.recharge += 1
+    if b.kit.shield == 1 && b.recharge >= 720 && b.shields < b.shield_max {
+        b.shields += 1
+        b.recharge = 0
+        b.extra = b.extra | cue(10)
+    }
+    for i in 0..b.crew {
+        let job = b.gunners[i].job
+        if job == 4 && b.tick % 1440 == 0 && b.crew < 24 {
+            b.crew += 1
+            inform(mut b, "Medic  •  +1 crew")
+        }
+        if job == 5 && b.tick % 1020 == 0 {
+            b.shields += 1
+            b.integrity = std.num.min(100, b.integrity + 5)
+            inform(mut b, "Engineer  •  +1 shield")
+        }
+    }
+    for e in mut b.foes {
+        if e.burn > 0 {
+            e.burn -= 1
+            if e.burn % 10 == 0 && !boss_unit(e.kind) { e.hp -= std.num.min(4, e.hp) }
+        }
+    }
+    resolve_kills(mut b)
+    identify(mut b)
+    if b.reinforcements > 0 || b.orbital > 0 {
+        let n = nearest(b, b.x, 9.0, 22.0, 0)
+        if n < b.foes.len() {
+            let x = b.foes[n].x
+            let z = b.foes[n].z
+            if b.orbital > 0 {
+                fire_at(mut b, n, 30, x + 0.1, 15.0, z - 5.0, .Plasma, b.power * 22, 0.0)
+                b.orbital -= 1
+            } else {
+                fire_at(mut b, n, 30, b.x, 1.45, 1.7, .Missile, b.power * 10, 0.0)
+                b.reinforcements -= 1
+            }
+        }
+    }
+    if !b.hold && objective(b.mission) != .Siege { return }
+    for p in 0..25 {
+        if b.down[p] > 0 {
+            b.down[p] -= std.num.min(b.down[p],1 + b.repair)
+            if b.down[p] == 0 { inform(mut b, "Defense restored") }
+            continue
+        }
+        let k = site(b.grid, p)
+        if !defense(k) { continue }
+        let l = rank_at(b.grid, p)
+        let rate: u64 = match k { 9 => 15, 10 => 75, 14 => 70, 15 => 21, _ => 48 }
+        let fast = (b.grid.quick & cue(p)) != 0
+        if (b.tick + p * 7) % (rate - 2 * l - (if fast { 3 } else { 0 })) != 0 { continue }
+        let x = tower_x(p)
+        if k == 15 { flak(mut b,x) }
+        let n = nearest(b, x, 3.6 + l.to_f32(), 23.0 - row_of(p).to_f32() * 3.0, 0)
+        if n == b.foes.len() { continue }
+        let w: Weapon = match k { 9 => Weapon.Carbine, 10 => .Missile, 14 => .Rail, 15 => .Scatter, _ => .Arc }
+        if k == 11 { b.foes[n].chill = 115 }
+        let z = emplacement_z(p)
+        let yaw = std.f32.atan2(b.foes[n].x - x, std.num.max(0.1, z - b.foes[n].z))
+        b.mounts[p] = Mount { yaw, last: b.tick }
+        let mx = x + std.f32.sin(yaw) * barrel_length(k)
+        let mz = z - std.f32.cos(yaw) * barrel_length(k)
+        fire_at(mut b, n, 30, mx, 1.87, mz, w, gun_damage(w, 19 + l * 7 + (if l == 4 && !fast { 22 } else { 0 })), 0.0)
+    }
+}

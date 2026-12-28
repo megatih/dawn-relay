@@ -1,0 +1,202 @@
+namespace relay
+
+test "all 22 walkers plant on moving and stationary roads, even on the outside lanes" {
+    let seen: u64 = 0
+    for i in 0..25 {
+        let k = specimen(i)
+        let s = stride_for(k)
+        if s.pairs == 0 { continue }
+        seen += 1
+        for outside in [-1.0f32,1.0f32] {
+            let e = Enemy { kind:k,x:on_road(k,outside*9.4),z:-54.0,age:288,hp:1700,id:i+2 }
+            let moving: u64 = 0
+            for tick in 0..284 {
+                let scroll: f32 = if tick < 160 { 0.05 } else { 0.0 }
+                let prior = e.x
+                e.x = on_road(k,e.x+outside*0.053*std.f32.cos(tick.to_f32()*0.04))
+                e.dx = e.x-prior
+                e.dz = if tick < 135 { 0.115 } else if tick < 233 { 0.181 } else { 0.077 }
+                e.z += e.dz
+                e.age += 1
+                let check = e.gait.active
+                walk(mut e,scroll)
+                if concealed(e) { continue }
+                let support: u64 = 0
+                for j in 0..2*s.pairs {
+                    let p = e.gait.feet[j]
+                    let toe = leg_foot(e,s,j,e.x,e.z,0.0)
+                    assert magnitude(toe.x)+s.pad*0.79 <= DECK_EDGE
+                    assert toe.y >= DECK_Y-0.0001
+                    if p.swing == 0.0 {
+                        support += 1
+                        assert magnitude(toe.y-DECK_Y) < 0.01
+                        if check && p.before == 0.0 {
+                            assert magnitude(p.x-p.px) < 0.02
+                            assert magnitude(p.z-p.pz-scroll) < 0.02
+                        }
+                    } else if toe.y > 0.05 { moving += 1 }
+                }
+                assert support >= s.pairs
+            }
+            assert moving > 50
+        }
+    }
+    assert seen == 22
+}
+
+test "both links reach the foot without stretching at turns and at rest" {
+    for i in 0..25 {
+        let k = specimen(i)
+        let s = stride_for(k)
+        if s.pairs == 0 { continue }
+        let e = Enemy { kind:k,age:277,x:0.0,z:-23.0,hp:1 }
+        for t in 0..225 {
+            let old = e.x
+            e.x = on_road(k,3.9*std.f32.sin(t.to_f32()*0.028))
+            e.dx = e.x-old
+            e.dz = if t<120 { 0.12 } else { 0.0 }
+            e.z += e.dz
+            e.age += 1
+            walk(mut e,0.0)
+            if concealed(e) { continue }
+            let age = e.age.to_f32()
+            let y = keel_y(e,age,0.0)
+            for j in 0..2*s.pairs {
+                let toe = leg_foot(e,s,j,e.x,e.z,0.0)
+                let r = leg_joints(e,s,j,e.x,y,e.z,age,toe)
+                let prev = distance3(r.hip,r.knee)
+                let last = distance3(r.knee,r.ankle)
+                if magnitude(prev-r.upper)>0.003 || magnitude(last-r.lower)>0.003 {
+                    dbg("joint $i step $t foot $j lengths $prev $last hip ${r.hip.x} ${r.hip.y} ${r.hip.z} toe ${toe.x} ${toe.y} ${toe.z}")
+                }
+                assert magnitude(prev-r.upper)<0.003
+                assert magnitude(last-r.lower)<0.003
+                assert r.knee.y > DECK_Y
+            }
+        }
+    }
+}
+
+test "boss jaws are hinged and weak points flare on cue" {
+    for rate in [74u64,84,98,117,132,157] {
+        let prev = jaw_angle(0.0,rate)
+        for i in 1..1921 {
+            let q = jaw_angle(i.to_f32(),rate)
+            assert q >= 0.0 && q < 0.74
+            assert magnitude(q-prev)<0.07
+            if i%240 >= 160 && i%240 <= 215 { assert q>0.45 }
+            prev = q
+        }
+    }
+}
+
+test "a pulse locks the road, feet and jaw until simulation resumes" {
+    let b = start(4,SaveData {})
+    spawn_enemy(mut b,Enemy { kind:.Colossus,age:139,x:1.0,z:-23.0,hp:10000 })
+    step(mut b,0.0,false)
+    let g = b.foes[0].gait.clone()
+    let road = b.road
+    b.charge = 100
+    for i in 0..66 {
+        step(mut b,0.0,i == 0)
+        let e = b.foes[0]
+        assert e.age == 140 && b.road == road && g.phase == e.gait.phase
+        for j in 0..6 {
+            assert e.gait.feet[j].z == g.feet[j].z && e.gait.feet[j].lift == g.feet[j].lift
+        }
+    }
+    b.freeze = 1
+    step(mut b,0.0,false)
+    assert b.road > road && b.foes[0].age == 141
+}
+
+test "the widow lands and cloaked lane shifts clear stale foot anchors" {
+    let e = Enemy { kind:.Widow,age:108,x:2.0,z:-16.0,hp:5 }
+    for j in 109..139 {
+        e.age = j
+        walk(mut e,0.0)
+        if j == 124 { assert e.gait.air>1.0 }
+    }
+    assert e.gait.air == 0.0
+    for j in 0..8 { assert e.gait.feet[j].lift == 0.0 }
+    e.kind = .Phantom
+    e.age = 120
+    walk(mut e,0.0)
+    assert !e.gait.active
+    e.age = 180
+    e.x = -5.0
+    walk(mut e,0.0)
+    assert e.gait.active && e.gait.feet[1].x < -3.7
+}
+
+test "giant stance fits every lane sweep, range spawn and split offspring" {
+    for k in [Unit.Colossus,.Leviathan,.Cathedral,.Eater] {
+        let b = start(4,SaveData {})
+        spawn_enemy(mut b,Enemy { kind:k,age:0,x:7.0,z:-28.0,hp:80000 })
+        for t in 0..880 {
+            advance_enemies(mut b)
+            let e = b.foes[0]
+            let s = stride_for(k)
+            assert magnitude(e.x)+s.span+0.8*s.pad < DECK_EDGE
+        }
+    }
+    let b = start(0,SaveData {})
+    spawn_enemy(mut b,Enemy { kind:.Splitter,x:-6.5,z:-9.0,hp:0 })
+    resolve_kills(mut b)
+    assert b.foes.len() == 2
+    for e in b.foes { assert magnitude(e.x) <= lane_limit(e.kind) }
+    b.tick = 1
+    range_targets(mut b)
+    for e in b.foes { assert magnitude(e.x) <= lane_limit(e.kind) }
+}
+
+test "all boss defeats preserve the final pose and finish on the original tick" {
+    for i in 0..5 {
+        let b = start(i*5+4,SaveData {})
+        let k = specimen(20+i)
+        let e = Enemy { kind:k,x:1.15,z:-12.0,age:189,hp:0 }
+        walk(mut e,0.0)
+        spawn_enemy(mut b,move e)
+        resolve_kills(mut b)
+        assert b.foes.len() == 0 && b.finale == 105
+        assert b.fallen.kind == k && b.fallen.x == 1.15 && b.fallen.age == 189
+        let g = new_game(SaveData {})
+        let f = RenderFrame { cam:camera(g,1.777778) }
+        collapse_boss(mut f,b,0.0)
+        let n = f.objects.len()
+        assert n > 45
+        collapse_boss(mut f,b,21.0)
+        assert f.objects.len() == 2*n
+        collapse_boss(mut f,b,64.0)
+        assert f.objects.len() == 2*n
+        for tick in 0..104 { step(mut b,0.0,false) }
+        assert b.phase == .Running && b.finale == 1
+        step(mut b,0.0,false)
+        assert b.phase == .Won
+    }
+}
+
+test "advance moves three metres per second, defense stands still and boss approaches stop smoothly" {
+    for m in 0..25 {
+        let b = start(m,SaveData {})
+        for j in 0..60 { travel(mut b) }
+        let expect: f32 = if objective(m) == .Siege { 0.0 } else { 3.0 }
+        assert magnitude(b.road-expect) < 0.001
+        if boss_round(b) {
+            let last: f32 = 0.05
+            for j in 0..124 {
+                b.tick = length_ticks(b)+j
+                travel(mut b)
+                let speed = b.road-b.last_road
+                assert speed >= 0.0 && speed <= last+0.00001
+                assert last-speed < 0.001
+                last = speed
+            }
+            assert last == 0.0
+        }
+        b.hold = true
+        b.tick = 0
+        travel(mut b)
+        assert b.road == b.last_road
+    }
+}

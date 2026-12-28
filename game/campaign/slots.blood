@@ -1,0 +1,215 @@
+namespace relay
+
+// Slot 1 stays at the original path. Existing players need no import or rewrite.
+@derive(Copy)
+priv struct Slot {
+    used: bool = false
+    damaged: bool = false
+    recovered: bool = false
+    archive: bool = false
+    cleared: u64 = 0
+    built: u64 = 0
+    salvage: u64 = 0
+    played: u64 = 0
+}
+
+@derive(Copy, std.Json)
+priv struct Options {
+    cursor: u64 = 0
+    recent: u64 = 0
+    music: u64 = 4
+    effects: u64 = 6
+    shake: u64 = 7
+    detail: u64 = 10
+    quiet: bool = false
+}
+
+@derive(Copy, Eq)
+priv enum Request { None, Load, Create, Restore, Preferences, Quit }
+
+priv struct Library {
+    cursor: u64 = 0
+    slots: [Slot; 3] = [Slot {}; 3]
+    active: u64 = 0
+    target: u64 = 0
+    request: Request = .None
+    preferences: bool = false
+    creating: bool = false
+    restoring: bool = false
+    quit: bool = false
+    retry: f32 = 0.0
+    saved: f32 = 0.0
+}
+
+priv fn slot_path(dir: str,id: u64) -> str {
+    if id == 1 { dir.clone() } else { "$dir/slot-$id" }
+}
+
+priv fn preferences(s: SaveData,recent: u64) -> Options {
+    Options { recent,music:s.music,effects:s.effects,shake:s.shake,detail:s.detail,quiet:s.quiet }
+}
+
+priv fn apply_preferences(mut s: SaveData,p: Options) {
+    s.music = p.music
+    s.effects = p.effects
+    s.quiet = p.quiet
+    s.shake = p.shake
+    s.detail = p.detail
+}
+
+priv fn describe_slot(s: SaveData,archive: bool) -> Slot {
+    let built: u64 = 0
+    for i in 0..plots(s) {
+        if site(s.grid,i) != 0 { built += 1 }
+    }
+    Slot { used:true,cleared:s.cleared,salvage:s.salvage,played:s.played,built,archive }
+}
+
+priv fn inspect_slot(folder: str) -> Slot needs { std.sys.Fs } {
+    let archive = decode_save(std.sys.Fs.read_text("$folder/previous.json") ?? "").is_some()
+    let slot = Slot { archive }
+    for name in ["progress.json","backup.json"] {
+        let path = "$folder/$name"
+        if decode_save(std.sys.Fs.read_text(path) ?? "") is .Some(s) {
+            slot = describe_slot(s,archive)
+            slot.recovered = name == "backup.json"
+            return slot
+        }
+        if (std.sys.Fs.exists(path) ?? false) { slot.damaged = true }
+    }
+    slot
+}
+
+priv fn decode_options(raw: str) -> Option<Options> {
+    let p = std.json.decode<Options>(raw) ?? return .None
+    .Some(p)
+}
+
+priv fn launch(dir: str) -> GameState needs { std.sys.Fs } {
+    let shelf = Library {}
+    let options = decode_options(std.sys.Fs.read_text("$dir/settings.json") ?? "")
+    for i in 0..3 {
+        let slot = inspect_slot(slot_path(dir,i+1))
+        shelf.slots[i] = slot
+        if slot.used && (shelf.active == 0 || slot.played > shelf.slots[shelf.active-1].played) {
+            shelf.active = i+1
+        }
+    }
+    if options is .Some(p) {
+        if p.cursor<=2 { shelf.cursor = p.cursor }
+        if p.recent > 0 && p.recent <= 3 && shelf.slots[p.recent-1].used { shelf.active = p.recent }
+    }
+    let s = if shelf.active == 0 { SaveData {} } else { read_save(slot_path(dir,shelf.active)) }
+    if options is .Some(p) {
+        if p.music <= 10 && p.effects <= 10 && p.shake <= 10 && p.detail <= 10 { apply_preferences(mut s,p) }
+    }
+    let g = new_game(s)
+    g.library = move shelf
+    g.screen = .Title
+    g.focus = if g.library.active == 0 { 1 } else { 0 }
+    g
+}
+
+// Archive the complete previous colony separately from the rotating autosave.
+// On restore the two colonies trade places. Never replace a valid primary
+// until its archive has been committed.
+priv fn open_slot(mut g: GameState,dir: str,stamp: u64,id: u64,op: Request) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if id == 0 || id > 3 { return }
+    let folder = slot_path(dir,id)
+    let old = inspect_slot(folder)
+    let s = SaveData {}
+    if op == .Load {
+        if !old.used {
+            g.library.slots[id-1] = old
+            enter_menu(mut g,.Slots)
+            g.library.creating = false
+            g.parent = .Title
+            return
+        }
+        s = read_save(folder)
+    } else {
+        if op == .Restore {
+            s = decode_save(std.sys.Fs.read_text("$folder/previous.json") ?? "") ?? return
+        } else if old.damaged || (old.used && !g.library.slots[id-1].used) {
+            g.library.slots[id-1] = old
+            enter_menu(mut g,.Slots)
+            return
+        }
+        if old.used {
+            let name = if op == .Restore { "before-restore" } else { "previous" }
+            std.sys.Fs.write_atomic("$folder/$name.json",std.json.encode(read_save(folder)))?
+        }
+    }
+    apply_preferences(mut s,preferences(g.save,id))
+    s.played = stamp
+    write_save(folder,s)?
+    if op == .Restore && old.used {
+        let prior = std.sys.Fs.read_text("$folder/before-restore.json") ?? ""
+        if decode_save(prior).is_some() { std.sys.Fs.write_atomic("$folder/previous.json",prior)? }
+    }
+    let next = new_game(s)
+    next.library = g.library.clone()
+    next.library.active = id
+    next.library.slots[id-1] = describe_slot(s,old.archive || (op != .Load && old.used))
+    next.library.slots[id-1].recovered = op == .Load && old.recovered
+    next.library.saved = if old.recovered { 4.5 } else { 1.8 }
+    next.library.preferences = true
+    next.time = g.time
+    next.fade = 0.5
+    next.cue = cue(6)
+    if op == .Create { next.screen = .Intro }
+    if s.checkpoint >= 1 && s.checkpoint <= 50 {
+        next.mission = (s.checkpoint-1)%25
+        next.veteran = s.checkpoint>25
+    }
+    g = move next
+}
+
+priv fn store_changes(mut g: GameState,dir: str,stamp: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let id = g.library.active
+    if g.dirty && id > 0 {
+        g.save.played = stamp
+        write_save(slot_path(dir,id),g.save)?
+        g.library.slots[id-1] = describe_slot(g.save,g.library.slots[id-1].archive)
+        g.library.saved = 1.7
+        g.dirty = false
+    }
+    let op = g.library.request
+    let target = g.library.target
+    g.library.request = .None
+    if op == .Create || op == .Load || op == .Restore {
+        open_slot(mut g,dir,stamp,target,op)?
+    }
+    if g.library.preferences || op == .Preferences {
+        g.library.preferences = true
+        std.sys.Fs.make_dir_all(dir)?
+        let settings = preferences(g.save,g.library.active)
+        settings.cursor = g.library.cursor
+        std.sys.Fs.write_atomic("$dir/settings.json",std.json.encode(settings))?
+        g.library.preferences = false
+    }
+    if op == .Quit { g.library.quit = true }
+}
+
+// The checkpoint identifies the encounter, never a half-simulated battle.
+// 1–25 campaign, 26–50 veteran, 51 expedition, 52 defense.
+priv fn bookmark(mut g: GameState) {
+    if g.battle.range_mode { return }
+    g.save.checkpoint = if g.battle.hold { 52 } else if g.battle.expedition { 51 }
+        else { g.mission+1+(if g.battle.veteran { 25 } else { 0 }) }
+    g.dirty = true
+}
+
+priv fn restart_checkpoint(mut g: GameState) {
+    let cp = g.save.checkpoint
+    if cp == 51 && g.save.run.route > 0 {
+        let pick = g.save.run.route-1
+        embark(mut g,pick)
+    } else if cp == 52 && g.save.defense_run.seed > 0 {
+        defend(mut g)
+    } else if cp > 0 && cp <= 50 {
+        g.mission = (cp-1)%25
+        g.veteran = cp>25
+        deploy(mut g)
+    }
+}

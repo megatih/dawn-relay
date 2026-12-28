@@ -1,0 +1,112 @@
+namespace relay
+
+test "each occupied plot has a grounded assembly for every available rank" {
+    let g = new_game(SaveData {})
+    let count: u64 = 0
+    for k in 1..19 {
+        let last: u64 = if k == 12 { 1 } else { 4 }
+        let previous: u64 = 0
+        for level in 1..=last {
+            let f = RenderFrame { cam:camera(g,1.777778) }
+            outpost(mut f,10.5,-4.5,k,level)
+            assert f.objects[0].kind == 67 && f.objects[0].y<0.0
+            assert f.objects.len()>previous
+            previous = f.objects.len()
+            for m in f.objects {
+                assert m.kind<138 && m.w>0.0 && m.h>0.0 && m.d>0.0
+                assert magnitude(m.x-10.5)<5.25 && magnitude(m.z+4.5)<5.25
+                assert std.f32.is_finite(m.y) && std.f32.is_finite(m.pitch)
+            }
+            count += 1
+        }
+    }
+    assert count == 69
+}
+
+test "river channels stay on the outskirts and only water missions add two channels" {
+    let g = new_game(SaveData {})
+    for i in 0..26 {
+        let f = RenderFrame { cam:camera(g,1.777778) }
+        environment(mut f,i,0.0)
+        let sheets: u64 = 0
+        for m in f.objects {
+            if m.kind == 134 {
+                sheets += 1
+                assert m.y<0.0
+                if i>0 { assert magnitude(m.x)>DECK_EDGE }
+            }
+        }
+        let expected: u64 = match i { 0 => 1,6 | 12 | 16 | 18 => 2,_ => 0 }
+        assert sheets == expected
+    }
+    for i in 0..55 { assert shoreline(i.to_f32()-27.0)+5.0 < -30.0 }
+}
+
+test "flight paths attach all six airframes and five drone hulls at the tracked origin" {
+    let g = new_game(SaveData {})
+    for i in 0..11 {
+        let f = RenderFrame { cam:camera(g,1.777778) }
+        let p = flight_path(7.72,i)
+        let expected = if i<6 { 80+i } else { 89+i-6 }
+        if i<6 { aircraft(mut f,i,p) } else { drone(mut f,i-6,p) }
+        let m = f.objects[0]
+        assert m.kind.to_u64() == expected && m.x == p.x && m.y == p.y && m.z == p.z
+        let a = flight_path(0.0,i)
+        if i == 1 { assert a.gear == 1.0 && a.y == 1.27 && p.y>10.0 }
+    }
+}
+
+test "inspection respects zoom limits and hides controls without changing the active colony" {
+    let g = new_game(SaveData { cleared:9,salvage:810 })
+    let f = RenderFrame { cam:camera(g,1.777778) }
+    home(mut f,mut g,InputState { x:0.75,y:0.06,clicked:1 })
+    assert g.screen == .Inspect
+    for i in 0..10 { update(mut g,InputState { zoom:7.0,orbit_y:95.0,orbit_x:80.0 }) }
+    assert g.orbit.radius == 6.25 && g.orbit.pitch == 1.49
+    update(mut g,InputState { hide:1 })
+    assert g.orbit.hidden
+    update(mut g,InputState { reset:1 })
+    assert g.orbit.selected == 7 && !g.orbit.hidden
+    g.orbit.follow = 7
+    update(mut g,InputState { elapsed:0.05 })
+    let a = flight_path(g.time,6)
+    assert g.orbit.x == a.x && g.orbit.z == a.z
+    update(mut g,InputState { pan_x:7.0,pan_y:4.0 })
+    assert g.orbit.follow == 0 && g.orbit.selected == 25
+    update(mut g,InputState { pause:1 })
+    assert g.screen == .Colony && g.save.salvage == 810 && plots(g.save) == 25
+}
+
+test "the armory fits the selected receiver and heavy module to every suit" {
+    let g = new_game(SaveData {})
+    for n in 0..24 {
+        let b = start(0,SaveData { kit:Kit { gun:n%14,first:if n<14 { 0 } else { n-14 },heavy:n%3 } })
+        b.crew = 1
+        let f = RenderFrame { cam:camera(g,1.77778) }
+        soldier(mut f,b,0,0.0)
+        let boots: u64 = 0
+        let gun = false
+        let heavy = false
+        for m in f.objects {
+            if m.kind == 96 && magnitude(m.y-0.5*m.h-DECK_Y)<0.0001 { boots += 1 }
+            if m.kind>=99 && m.kind<=112 {
+                if n<14 { assert m.kind.to_u64() == n+99 }
+                gun = true
+            }
+            if m.kind.to_u64() == 113+n%3 { heavy = true }
+        }
+        assert gun && heavy && boots == 2
+    }
+}
+
+test "an inspection click focuses a plot and never enters building mode" {
+    let g = new_game(SaveData { cleared:10 })
+    g.screen = .Inspect
+    g.orbit = Orbit { radius:62.0,pitch:1.42,yaw:0.0 }
+    let f = RenderFrame { cam:camera(g,1.77778) }
+    let pos = plot_pos(6)
+    let p = project(f.cam,pos.x,1.84,pos.z)
+    inspect_view(mut f,mut g,InputState { pick:1,x:p.x/f.cam.width,y:p.y/f.cam.height })
+    assert g.orbit.selected == 6 && g.orbit.x == pos.x && g.orbit.z == pos.z
+    assert g.screen == .Inspect
+}

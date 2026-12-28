@@ -1,0 +1,882 @@
+/// Modular articulated parts. One metre, right handed, Y up. Each row is a LOD.
+namespace bloodshot.forge
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+priv fn contour(k: u64) -> Vec<f32> {
+    match k {
+        17 => [0.68,0.87,0.91,0.93,1.0,0.97,0.91,0.77,0.59,0.31], // helmet
+        18 => [0.66,0.73,0.69,0.74,0.85,0.91,0.97,1.0,0.9,0.57], // ballistic plate
+        19 => [0.49,0.61,0.59,0.62,0.66,0.75,0.86,0.99,0.94,0.54],
+        20 => [0.49,0.65,0.72,0.79,0.88,0.93,1.0,0.97,0.84,0.63],
+        21 => [0.19,0.51,0.68,0.92,0.95,1.0,0.9,0.73,0.56,0.18], // mandible
+        22 => [0.48,0.88,1.0,0.98,0.91,0.82,0.74,0.59,0.38,0.12],
+        23 => [0.93,1.0,0.88,0.72,0.61,0.49,0.32,0.19,0.08,0.01],
+        24 => [0.95,1.0,0.85,0.77,0.92,0.94,0.77,0.85,0.97,0.87],
+        25 => [0.94,1.0,1.0,0.99,0.98,0.97,0.96,0.93,0.90,0.75],
+        26 => [0.83,0.94,0.91,1.0,0.93,0.89,0.86,0.82,0.69,0.57],
+        27 => [0.9,1.0,0.79,0.84,0.72,0.66,0.67,0.84,0.90,0.86],
+        28 => [0.44,0.49,0.57,0.61,0.86,0.80,0.95,0.72,1.0,0.14],
+        29 => [0.10,0.40,0.68,0.92,1.0,0.95,0.81,0.68,0.43,0.12],
+        30 => [0.9,1.0,0.95,0.86,0.72,0.55,0.38,0.24,0.11,0.01],
+        31 => [0.55,0.83,0.96,0.99,0.81,0.81,1.0,0.97,0.83,0.55],
+        34 => [0.96,1.0,1.0,0.999,0.97,0.97,1.0,1.0,0.99,0.94],
+        35 => [0.91,0.99,1.0,0.97,0.91,0.81,0.73,0.62,0.58,0.55],
+        36 => [0.21,0.69,0.86,0.96,1.0,0.99,0.91,0.79,0.54,0.21],
+        37 => [0.28,0.63,0.82,0.96,1.0,0.98,0.93,0.83,0.67,0.31],
+        38 => [0.65,0.76,0.82,0.88,0.93,0.97,1.0,0.96,0.81,0.42],
+        39 => [0.09,0.71,0.91,1.0,0.97,0.87,0.63,0.41,0.23,0.06],
+        40 => [0.51,0.87,0.95,1.0,0.93,0.91,0.78,0.72,0.55,0.29],
+        _ => [0.9,1.0,0.99,0.95,0.94,0.96,0.95,0.93,0.92,0.74],
+    }
+}
+
+priv fn cast(k: u64, n: u64) -> bloodshot.Mesh3D {
+    if k == 33 {
+        let torus: Vec<bloodshot.Profile3D> = []
+        for j in 0..9 {
+            let a = (j.to_f32()/8.0 - 0.25)*std.f32.TAU
+            torus.push(bloodshot.profile3d(0.481 + 0.019*std.f32.cos(a),0.5*std.f32.sin(a)))
+        }
+        return bloodshot.Mesh3D.lathe(torus,n*2)
+    }
+    let path: Vec<bloodshot.Profile3D> = [bloodshot.profile3d(0.0,-0.5)]
+    let r = contour(k)
+    for i in 0..10 {
+        let t = i.to_f32()/9.0
+        path.push(bloodshot.profile3d(r[i]*0.5,t-0.5))
+    }
+    path.push(bloodshot.profile3d(0.0,0.5))
+    let mesh = bloodshot.Mesh3D.lathe(path,n)
+    for i in 0..mesh.positions.len() {
+        let p = mesh.positions[i]
+        let t = p.y + 0.5
+        let a = (i % (n+1)).to_f32()*std.f32.TAU/n.to_f32()
+        let sq = std.f32.sin(2.0*a)
+        let flat = if k == 25 || k == 32 { 0.33f32 } else if k == 18 || k == 17 { 0.18 } else { 0.0 }
+        let ribs = if k >= 21 && k <= 23 { 0.077f32 } else if k == 28 { 0.24 } else { 0.0 }
+        let radius = 1.0 + flat*sq*sq + ribs*std.f32.cos(6.0*a + 4.0*t)
+        let x = p.x*radius
+        let z = p.z*radius
+        if k == 37 {
+            x *= 1.0-0.42*z
+            p.y += 0.19*z-0.42*x*x+0.044*std.f32.cos(8.0*a)
+            z += 0.19*t
+        }
+        if k == 38 { z -= 0.19*(1.0-t) }
+        if k == 39 {
+            z += 0.63*t*t
+            p.y -= 0.25*x
+        }
+        if k == 40 {
+            let d = std.f32.sin(a*3.0+t*4.2)
+            p.y += 0.104*x+0.13*z+0.047*d
+            x *= 1.0+0.19*d
+            z *= 1.0+0.24*std.f32.sin(x*5.0+3.1*t)
+        }
+        if k == 17 { z -= 0.12*(1.0-t) }
+        if k == 18 { z += 0.18*(t-0.4) }
+        if k == 21 || k == 22 {
+            z *= 1.0 - 0.26*x*x
+            p.y += 0.25*z + 0.19*t*(1.0-std.f32.sqrt(x*x))
+            x *= 1.0 - 0.43*z
+        }
+        if k == 23 || k == 30 { z -= t*t*0.68 }
+        if k == 29 { z += t*t*0.46 }
+        mesh.positions[i] = if k == 19 || k == 20 || k == 27 { v(x,-z,p.y) } else { v(x,p.y,z) }
+    }
+    // Share normals at the UV seam and keep the end caps flat.
+    for i in 0..mesh.positions.len() {
+        let row = i / (n+1)
+        let col = i % (n+1)
+        if row == 0 || row == 11 {
+            let d = if row == 0 { -1.0f32 } else { 1.0 }
+            mesh.normals[i] = if k == 19 || k == 20 || k == 27 { v(0.0,0.0,d) } else { v(0.0,d,0.0) }
+            continue
+        }
+        let left = row*(n+1)+(col+n-1)%n
+        let right = row*(n+1)+(col+1)%n
+        let u = mesh.positions[right].sub(mesh.positions[left])
+        let w = mesh.positions[i+n+1].sub(mesh.positions[i-n-1])
+        mesh.normals[i] = u.cross(w).unit()
+    }
+    mesh
+}
+
+// Local +Z follows each limb from socket to tip. The plantar pad has its sole at y=0.
+priv const LIMIT: u64 = 168
+
+priv fn fauna(k: u64, fine: bool) -> bloodshot.Mesh3D {
+    if k == 61 || k == 62 {
+        let mirror = fauna(if k == 61 { 51 } else { 44 },fine)
+        for i in 0..mirror.positions.len() {
+            let p = mirror.positions[i]
+            let n = mirror.normals[i]
+            mirror.positions[i] = v(-p.x,-p.y,p.z)
+            mirror.normals[i] = v(-n.x,-n.y,n.z)
+        }
+        return mirror
+    }
+    let sides: u64 = if fine { 28 } else { 10 }
+    if k == 44 || k == 45 || k == 49 || k == 50 {
+        let horn = k == 49
+        let bow: f32 = if k == 50 { 0.05 } else if horn { -0.43 } else if k == 44 { 0.56 } else { 0.32 }
+        let knots: Vec<bloodshot.Sweep3D> = []
+        for i in 0..7 {
+            let t = i.to_f32()/6.0
+            let r = if k == 50 { 0.36+0.11*std.f32.cos(std.f32.TAU*t) }
+                else { 0.015+(1.0-t)*(0.38+0.42*t) }
+            knots.push(bloodshot.section3d(v(0.0, -bow*t*t, t-0.5),r,r*0.81))
+        }
+        let m = bloodshot.Mesh3D {}
+        m.sweep(knots,v(1.0,0.0,0.0),if fine { 14 } else { 6 },if fine { 3 } else { 1 })
+        return m
+    }
+    if k == 56 {
+        let path: Vec<bloodshot.Profile3D> = []
+        for j in 0..=12 {
+            let a = j.to_f32()*std.f32.TAU/12.0
+            path.push(bloodshot.profile3d(0.407+0.093*std.f32.cos(a),0.44*std.f32.sin(a)))
+        }
+        let m = bloodshot.Mesh3D.lathe(path,2*sides)
+        for i in 0..m.positions.len() {
+            let p = m.positions[i]
+            let n = m.normals[i]
+            m.positions[i] = v(p.x,-p.z,p.y)
+            m.normals[i] = v(n.x,-n.z,n.y)
+        }
+        return m
+    }
+    let rings: Vec<Vec<bloodshot.V3>> = []
+    let rows: u64 = if fine { 18 } else { 8 }
+    for i in 0..=rows {
+        let t = i.to_f32()/rows.to_f32()
+        let z = t-0.5
+        let arch = std.f32.sqrt(0.003+4.0*t*(1.0-t))
+        let ridge = std.f32.sin(std.f32.TAU*t*3.0)
+        let row: Vec<bloodshot.V3> = []
+        for j in 0..sides {
+            let a = std.f32.TAU*j.to_f32()/sides.to_f32()
+            let u = std.f32.cos(a)
+            let b = std.f32.sin(a)
+            let r = 0.5*arch
+            let x = u*r
+            let y = b*r
+            let d = z
+            let keel = std.num.max(0.0,b)
+            let line = std.f32.cos(a*8.0+1.8*t)
+            match k {
+                // Skull, dorsal shield, pleated thorax.
+                41 => {
+                    x *= (1.16-0.57*t+0.15*keel)*(1.0+0.045*line)
+                    y = y*(0.92+0.09*line)+0.14*keel*keel-0.23*t*t
+                    d += 0.1*keel*arch
+                },
+                42 => {
+                    x *= 1.24-0.54*t
+                    y = 0.3*y+0.24*keel*arch+0.12*t-0.81*x*x
+                    d -= 0.14*u*u*arch
+                },
+                43 => {
+                    x *= (1.0-0.32*z)*(1.0+0.061*ridge)
+                    y *= 0.97+0.11*ridge
+                },
+                46 | 47 => {
+                    // Rounded joint bosses taper into a narrow tibial ridge.
+                    let scale = if k == 46 { 1.0-0.5*z } else { 0.82-0.42*z }
+                    let muscle = scale*(0.78+0.15*line+0.4*std.f32.cos(6.28*t))
+                    x *= muscle
+                    y = y*(muscle+0.17)+0.12*arch
+                },
+                48 => {
+                    x *= 0.83+0.3*t
+                    y = (0.36+0.63*b)*arch*(1.22-0.68*t)
+                    y = std.num.max(0.0,y)
+                },
+                51 => {
+                    x *= 0.71+0.61*t
+                    y = 0.72*y+0.47*x*x+0.085*t*t
+                },
+                52 => {
+                    x *= 1.0+0.057*line
+                    y *= 0.94+0.066*ridge
+                },
+                53 => {
+                    x *= 1.46-1.15*t
+                    y = 0.64*y-0.33*x*x+0.18*keel*keel+0.48*t*t
+                    d += 0.14*arch*keel
+                },
+                54 => {
+                    x *= 1.21-0.55*t
+                    y = 0.07*y+0.09*ridge*arch-0.26*x*x
+                    d -= x*0.31
+                },
+                55 => {
+                    x *= 1.06+0.06*line
+                    y = 0.8*y-0.25*x*x+0.14*keel
+                },
+                57 => {
+                    let band = 0.42+0.045*std.f32.cos(8.0*std.f32.TAU*t)
+                    x = u*band
+                    y = b*band
+                },
+                58 => {
+                    let section = std.num.min(0.96,0.72+arch*0.33)
+                    x = std.num.min(0.484,std.num.max(-0.484,0.71*u))*section
+                    y = std.num.min(0.47,std.num.max(-0.47,0.61*b))*section-0.11*z
+                    d -= 0.094*u*u*arch
+                    d += 0.13*arch*b
+                },
+                // Fractured basalt with a planar bottom in road coordinates.
+                63 => {
+                    let fracture = 0.084*line+0.091*std.f32.sin(3.0*a+6.1*t)+0.05*ridge
+                    x = x*(1.0+fracture)+0.105*y
+                    y = std.num.max(0.0,0.29+y*(1.05+fracture)-0.17*x+0.06*ridge)
+                    d += arch*(fracture*0.34+0.11*x-0.055*keel)
+                },
+                60 => {
+                    x *= 1.0+0.045*line
+                    y = std.num.max(-0.4,y*(1.0+0.042*line))
+                },
+                _ => {},
+            }
+            row.push(v(x,y,d))
+        }
+        rings.push(move row)
+    }
+    bloodshot.mesh_loft(rings.view_of(),bloodshot.LoftSpec { cap:true })
+}
+
+
+// Hard-surface tooling. Cut each panel as a separate plane to preserve crease
+// normals and its own local UV basis even on narrow chamfers.
+priv fn facet(mut m: bloodshot.Mesh3D,a: bloodshot.V3,b: bloodshot.V3,c: bloodshot.V3,d: bloodshot.V3) {
+    let n = b.sub(a).cross(c.sub(a)).unit()
+    if n.length()<0.5 { return }
+    let i = m.positions.len()
+    m.vertex(a,n,0.0,0.0)
+    m.vertex(b,n,1.0,0.0)
+    m.vertex(c,n,1.0,1.0)
+    m.vertex(d,n,0.0,1.0)
+    m.triangle(i,i+1,i+2)
+    if d.sub(c).length()>0.00001 { m.triangle(i,i+2,i+3) }
+}
+
+priv fn plate(mut m: bloodshot.Mesh3D,offset: bloodshot.V3,size: bloodshot.V3,cut: f32,top: f32,fine: bool) {
+    let shoulder = std.num.min(0.48,cut)
+    let xx = [0.5-shoulder,0.5,0.5,0.5-shoulder,-0.5+shoulder,-0.5,-0.5,-0.5+shoulder]
+    let zz = [-0.5f32,-0.5+shoulder,0.5-shoulder,0.5,0.5,0.5-shoulder,-0.5+shoulder,-0.5]
+    let rings: Vec<bloodshot.V3> = []
+    let last: u64 = if fine { 3 } else { 1 }
+    for i in 0..=last {
+        let t: f32 = if !fine { i.to_f32() } else { match i { 0 => 0.0,1 => 0.067,2 => 0.931,_ => 1.0 } }
+        let r = (1.0+(top-1.0)*t)*if fine && (i == 0 || i == 3) { 0.958 } else { 1.0 }
+        for j in 0..8 {
+            rings.push(offset.add(v(size.x*xx[j]*r,size.y*(t-0.5),size.z*zz[j]*r)))
+        }
+    }
+    for j in 0..8 {
+        let k = (j+1)%8
+        for i in 0..last {
+            let a = 8*i
+            facet(mut m,rings[a+j],rings[a+j+8],rings[a+k+8],rings[a+k])
+        }
+        let l = last*8
+        let bot = offset.add(v(0.0,-size.y*0.5,0.0))
+        let roof = offset.add(v(0.0,size.y*0.5,0.0))
+        facet(mut m,bot,rings[j],rings[k],rings[k])
+        facet(mut m,roof,rings[l+k],rings[l+j],rings[l+j])
+    }
+}
+
+// Airframe stations, tail to bow. Offset the pressure cabin above the keel.
+priv fn hull(k: u64,n: u64) -> bloodshot.Mesh3D {
+    let cargo = k == 81 || k == 85
+    let jet = k == 80 || k == 82
+    let canopy = k == 86
+    let shape = [0.41f32,0.61,0.87,0.96,1.0,0.95,0.84,0.72,0.55,0.33,0.09]
+    let rings: Vec<Vec<bloodshot.V3>> = []
+    let count: u64 = if n>8 { 10 } else { 5 }
+    for i in 0..=count {
+        let t = i.to_f32()/count.to_f32()
+        let r = shape[i*10/count]
+        let width = if cargo { std.num.min(1.0,r*1.42) } else if jet { r*(1.3-t*0.72) } else { r }
+        let up = if canopy { 0.0 } else { 0.11*std.f32.sin(5.86*t)-0.046 }
+        let row: Vec<bloodshot.V3> = []
+        for j in 0..n {
+            let a = std.f32.TAU*j.to_f32()/n.to_f32()
+            let c = std.f32.cos(a)
+            let s = std.f32.sin(a)
+            let flat = if cargo { 0.75 } else if jet { 0.37 } else { 0.23 }
+            let y = (c+flat*c*s*s)*width*0.47
+            let z = (s+flat*s*c*c)*width*0.47
+            row.push(v(t-0.5,up+std.num.max(if canopy { -0.21 } else { -0.37 },y),z))
+        }
+        rings.push(move row)
+    }
+    bloodshot.mesh_loft(rings.view_of(),bloodshot.LoftSpec { cap:true })
+}
+
+priv fn machinery(k: u64,n: u64) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let fine = n>8
+    if k>=80 && k<=86 { return hull(k,n) }
+    if k>=70 && k<=76 || k == 137 {
+        let path: Vec<bloodshot.Profile3D> = []
+        let steps = if k == 73 || k == 76 { n/2 } else { 12u64 }
+        for i in 0..=steps {
+            let t = i.to_f32()/steps.to_f32()
+            let a = t*1.57
+            let r: f32 = match k {
+                70 => if i == 1 || i == 11 { 0.47 } else { 0.5 },
+                71 => if i == 0 || i == 12 { 0.46 } else { 0.5 },
+                72 => if i == 2 || i == 10 { 0.43 } else if i>2 && i<10 { 0.465 } else { 0.5 },
+                73 => std.f32.cos(a)*0.5,
+                74 => if i%3 == 1 { 0.467 } else { 0.5-0.053*t },
+                75 => 0.5,
+                76 => 0.005+0.495*t,
+                _ => 0.5-0.15*t+0.026*std.f32.sin(t*9.8),
+            }
+            let y = if k == 73 { std.f32.sin(a)-0.5 } else if k == 76 { t*t-0.5 } else { t-0.5 }
+            path.push(bloodshot.profile3d(r,y))
+        }
+        if k != 73 && k != 76 {
+            let hole: f32 = if k == 137 { 0.315 } else if k == 70 || k == 72 || k == 74 { 0.404 } else { 0.001 }
+            path.push(bloodshot.profile3d(hole,0.5))
+            path.push(bloodshot.profile3d(hole,-0.5))
+            path.push(bloodshot.profile3d(0.5,-0.5))
+        }
+        return bloodshot.Mesh3D.lathe(path,if k == 74 { n } else { n*2 })
+    }
+    if k == 77 || k == 87 {
+        let sweep: f32 = if k == 87 { 0.31 } else { 0.095 }
+        for i in 0..2 {
+            let y = if i == 0 { -0.37f32 } else { 0.37 }
+            let a = v(-0.48,y,-0.5)
+            let b = v(0.5,y,-0.5)
+            let c = v(0.33-sweep,y*0.48,0.5)
+            let d = v(-0.43-sweep*0.18,y*0.48,0.5)
+            if i == 0 { facet(mut m,a,b,c,d) } else { facet(mut m,d,c,b,a) }
+            let r = v(0.535,0.0,-0.5)
+            let s = v(0.36-sweep,0.0,0.5)
+            facet(mut m,b,r,s,c)
+            facet(mut m,a,d,v(d.x,0.0,d.z),v(a.x,0.0,a.z))
+            facet(mut m,d,c,s,v(d.x,0.0,d.z))
+        }
+        return m
+    }
+    if k>=99 && k<116 {
+        let id = k-99
+        let h = 0.41+0.086*(id%5).to_f32()
+        plate(mut m,v(0.0,0.0,0.08),v(0.76,h,0.79),0.135,0.91,fine)
+        plate(mut m,v(0.0,h*0.5,0.19),v(0.47,0.18,0.43),0.09,0.81,fine)
+        for d in [-1.0f32,1.0] {
+            plate(mut m,v(d*0.36,0.0,-0.23),v(0.19,0.29+0.04*(id%4).to_f32(),0.52),0.15,0.94,false)
+        }
+        if fine {
+            for i in 0..(3+id%5) {
+                plate(mut m,v(0.0,h*0.51,-0.26+i.to_f32()*0.043),v(0.68,0.08,0.023),0.035,0.93,false)
+            }
+        }
+        return m
+    }
+    if k == 69 {
+        let count: u64 = if fine { 9 } else { 4 }
+        for i in 0..count {
+            plate(mut m,v(0.0,(i.to_f32()+0.5)/count.to_f32()-0.5,0.0),v(1.0,0.56/count.to_f32(),0.9),0.03,0.97,false)
+        }
+        return m
+    }
+    // Inlet blisk. Each vane twists from a canted root into a broad chord.
+    if k == 135 {
+        let vanes = if n>8 { 19u64 } else { 11u64 }
+        for j in 0..vanes {
+            let a = std.f32.TAU*j.to_f32()/vanes.to_f32()
+            let s = std.f32.sin(a)
+            let c = std.f32.cos(a)
+            let radial = v(c,0.0,s)
+            let side = v(-s,0.0,c)
+            let root = radial.mul(0.079)
+            let tip = radial.mul(0.49).add(side.mul(0.048))
+            facet(mut m,root.sub(side.mul(0.017)),root.add(side.mul(0.02)).add(v(0.0,0.26,0.0)),
+                tip.add(side.mul(0.063)).add(v(0.0,0.42,0.0)),tip.sub(side.mul(0.076)).add(v(0.0,-0.29,0.0)))
+        }
+        return m
+    }
+    if k == 78 {
+        let path: Vec<bloodshot.Profile3D> = []
+        for j in 0..=18 {
+            let y = j.to_f32()/18.0-0.5
+            let r: f32 = if j == 0 || j == 18 { 0.393 } else if j%3 == 1 { 0.46 } else { 0.5 }
+            path.push(bloodshot.profile3d(r,y))
+        }
+        path.push(bloodshot.profile3d(0.0,0.5))
+        return bloodshot.Mesh3D.lathe(path,n)
+    }
+    if k>=89 && k<=93 {
+        plate(mut m,v(0.0,0.0,0.0),v(0.96,0.85,0.97),0.18+0.051*(k-89).to_f32(),0.76,fine)
+        plate(mut m,v(-0.053,0.19,0.0),v(0.73,0.56,0.73),0.29,0.63,fine)
+        for side in [-1.0f32,1.0] {
+            let z = side*0.36
+            plate(mut m,v(-0.18,-0.02,z),v(0.68,0.48,0.326),0.21,0.87,fine)
+            if fine {
+                for j in 0..(4+k%3) {
+                    let x = j.to_f32()*0.058-0.39
+                    plate(mut m,v(x,0.16,z),v(0.033,0.192,0.287),0.072,0.84,false)
+                }
+            }
+        }
+        return m
+    }
+    if k==94 || k==95 || k==97 || k==98 {
+        let t = cast(if k==94 { 17 } else if k==95 { 18 } else if k==97 { 25 } else { 19 },n)
+        for i in 0..t.positions.len() {
+            let p = t.positions[i]
+            let q = p.y+0.5
+            if k==94 { t.positions[i] = v(p.x*(1.0-0.11*q),p.y,-0.12*q*q+p.z*(1.0+0.11*q)) }
+            if k==97 { t.positions[i] = v(p.x,p.y,p.z*0.61+1.38*p.x*p.x+0.16*q) }
+            if k==95 { t.positions[i] = v(p.x*(0.72+0.35*q),p.y,p.z-0.15*q*q) }
+        }
+        bloodshot.mesh_recompute_normals(mut t)
+        return t
+    }
+    let cut: f32 = match k { 64 => 0.106,65 => 0.067,66 => 0.161,67 => 0.203,68 => 0.24,88 => 0.193,96 => 0.17,_ => 0.044 }
+    let taper: f32 = match k { 64 => 0.92,67 => 0.944,68 => 0.69,88 => 0.78,96 => 0.87,_ => 1.0 }
+    plate(mut m,v(0.0,0.0,0.0),v(1.0,1.0,1.0),cut,taper,fine)
+    m
+}
+
+// The same implicit surface drives all three meshes. Broad faults cut
+// across the bedding, with smaller erosion restricted to exposed faces.
+@derive(Copy)
+priv struct Outcrop { seed: f32, type_id: u64 }
+
+impl bloodshot.SdfField for Outcrop {
+    fn dist(f: Outcrop,p: bloodshot.V3) -> f32 {
+        let s = f.seed
+        let cliff = f.type_id == 1
+        let river = f.type_id == 2
+        let tilt = 0.19*std.f32.sin(s)
+        let bed = p.y+p.x*tilt+0.086*p.z
+        let wind = std.f32.sin(9.3*p.z+2.0*p.y+s)*std.f32.sin(p.x*6.1-s)
+        let ledge = std.f32.sin(23.1*bed+wind*0.6+s)
+        let x = p.x+bed*(0.11+0.18*std.f32.cos(s))+0.047*wind
+        let y = bed+0.024*std.f32.sin(11.2*p.x+s+3.1*p.z)
+        let z = p.z+0.044*std.f32.sin(7.6*p.x+5.6*p.y+s)
+        let d = std.f32.sqrt(x*x+y*y*1.04+z*z)-0.46
+        if cliff {
+            let a = std.f32.abs(x)
+            let c = std.f32.abs(z)
+            let r = std.num.max(a,c)*0.66+std.f32.sqrt(a*a+c*c)*0.34
+            d = std.num.max(r-0.368+0.16*bed+0.024*ledge+0.032*wind,y-0.39+0.17*x-0.18*z)
+            d = std.num.max(d,-y-0.52)
+        } else if !river {
+            d = std.num.max(d,0.58*x+0.72*y+0.39*z-0.36)
+            d = std.num.max(d,-0.81*x+0.23*y-0.53*z-0.38)
+            d += 0.019*ledge+0.027*wind
+        }
+        let seam = std.f32.abs(x*0.91+z*0.38+0.17*y+0.16*std.f32.sin(s)+0.013*wind)
+        if !river { d += std.num.max(0.0,0.052-seam)*(if cliff { 2.36 } else { 0.76 }) }
+        let chips = std.f32.sin(38.0*x+s)*std.f32.sin(31.3*z-s+16.0*y)*std.f32.cos(33.0*y+4.2*x)
+        d+chips*(if river { 0.002 } else { 0.011 })
+    }
+}
+
+priv fn stone(k: u64,n: u64) -> bloodshot.Mesh3D fails { bloodshot.Error } {
+    let field = Outcrop { seed:k.to_f32()*2.39996,type_id:if k>=144 { 2 } else if k>=138 { 1 } else { 0 } }
+    let dim: u32 = if n==24 { 34 } else if n==14 { 17 } else { 9 }
+    let grid = bloodshot.SdfGrid { min:v(-0.72,-0.72,-0.72),max:v(0.72,0.72,0.72),nx:dim,ny:dim,nz:dim,lipschitz:0.0 }
+    let result = bloodshot.sdf_mesh_field(field,grid)?
+    let m = move result.mesh
+    bloodshot.sdf_recompute_normals(mut m,field,if n==24 { 0.007 } else { 0.021 })
+    if k==63 {
+        for point in mut m.positions { point.y += 0.386 }
+    }
+    m
+}
+
+// Bevelled raised strokes in the plane of a campaign insignia.
+priv fn stroke(mut m: bloodshot.Mesh3D,x: f32,y: f32,u: f32,w: f32,r: f32) {
+    let a = m.positions.len()
+    let dir = v(u-x,w-y,0.0)
+    let d = dir.unit()
+    plate(mut m,v(0.0,0.0,0.0),v(dir.length()+r*0.44,r,0.12),0.21,0.92,true)
+    for i in a..m.positions.len() {
+        let p = m.positions[i]
+        let q = m.normals[i]
+        m.positions[i] = v(p.x*d.x-p.y*d.y+(u+x)*0.5,p.x*d.y+p.y*d.x+(y+w)*0.5,p.z)
+        m.normals[i] = v(q.x*d.x-q.y*d.y,q.x*d.y+q.y*d.x,q.z)
+    }
+}
+
+priv fn insignia(k: u64) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    if k==150 {
+        for d in [-1.0f32,0.0,1.0] {
+            let x = d*0.27
+            let y = 0.13-std.f32.abs(d)*0.12
+            stroke(mut m,x,y,x,y+0.11,0.145)
+            stroke(mut m,x,y-0.37,x,y-0.164,0.222)
+        }
+    } else if k==151 || k==158 {
+        for j in 0..2 {
+            let y = j.to_f32()*0.29-0.23
+            for d in [-1.0f32,1.0] { stroke(mut m,d*0.346,y,0.0,y+0.24,0.116) }
+        }
+        if k==158 { stroke(mut m,0.0,-0.4,0.0,0.41,0.081) }
+    } else if k==152 || k==153 {
+        for d in [-1.0f32,1.0] {
+            stroke(mut m,0.0,0.39,d*0.32,0.23,0.088)
+            stroke(mut m,d*0.32,0.23,d*0.29,-0.14,0.088)
+            stroke(mut m,d*0.29,-0.14,0.0,-0.39,0.088)
+            if k==153 { stroke(mut m,d*0.32,0.23,0.0,0.0,0.072) }
+        }
+        if k==153 { stroke(mut m,0.0,0.0,0.0,-0.39,0.072) }
+    } else if k==154 {
+        for j in 0..3 {
+            let x = j.to_f32()*0.25-0.35
+            stroke(mut m,x,-0.26,x+0.21,0.27,0.113)
+        }
+    } else if k==155 {
+        for j in 0..8 {
+            let a = j.to_f32()*0.785398
+            let d = if j%2==0 { 0.42f32 } else { 0.31 }
+            stroke(mut m,0.09*std.f32.cos(a),0.09*std.f32.sin(a),d*std.f32.cos(a),d*std.f32.sin(a),0.096)
+        }
+    } else if k==156 {
+        stroke(mut m,-0.34,-0.34,0.31,0.31,0.12)
+        stroke(mut m,-0.08,0.31,0.31,0.31,0.12)
+        stroke(mut m,0.31,-0.08,0.31,0.31,0.12)
+    } else {
+        stroke(mut m,0.0,-0.34,0.0,0.34,0.192)
+        stroke(mut m,-0.34,0.0,0.34,0.0,0.192)
+    }
+    m
+}
+
+// Bake channel velocity, tangent, depth and obstacle wakes from Bloodshot's
+// tiled bed and lodged rock lists. Units are metres in the channel frame.
+priv fn bedline(m: u64,x: f32) -> f32 {
+    match m {
+        0 => 2.4*std.f32.sin(0.112*x)+0.83*std.f32.sin(0.26*x+0.71),
+        1 => 1.68*std.f32.sin(x*0.132), 2 => 0.0,
+        3 => 2.1*std.f32.sin(x*0.097),
+        _ => std.f32.sin(x*0.26)+0.5*std.f32.cos(x*0.104),
+    }
+}
+
+priv fn channel_byte(a: f32) -> u8 { (std.num.clamp(a,0.0,1.0)*255.0).to_u8() }
+
+priv fn streams(mut buf: std.bytes.Bytes) fails { bloodshot.Error } {
+    for m in 0..5 {
+        let length = [150.0f32,47.59989,84.0,64.7751,120.83049][m]
+        let radius = [4.72f32,6.4,4.6,10.8,5.45][m]
+        let knots: Vec<motion.Knot> = []
+        for j in 0..81 {
+            let x = length*(j.to_f32()/80.0-0.5)
+            knots.push(motion.Knot { x,y:bedline(m,x),radius })
+        }
+        let route = try { knots[0].start().through(knots.slice(1,81).view_of())? } catch {
+            motion.FlowError.Timeline => fail bloodshot.err(bloodshot.ErrorKind.Timeline,"invalid channel")
+        }
+        let network = bloodshot.flow.Network.new()
+        network.sweep(route,.Bed)
+        for j in 0..16 {
+            let x = -23.5+3.1*j.to_f32()
+            let sign = if j%2==0 { 1.0f32 } else { -1.0 }
+            let y = bedline(m,x)+sign*(radius-0.7-0.42*std.f32.cos(x))
+            network.lodge(bloodshot.flow.Boulder { x,y,radius:0.61,rise:0.81 })
+        }
+        let chart = network.chart(bloodshot.flow.Domain { x:-80.0,y:-80.0,extent:160.0,reach:5.0,warp:0.42 })?
+        for j in 0..96 {
+            for i in 0..512 {
+                let x = ((i.to_f32()+0.5)/512.0-0.5)*length
+                let y = ((j.to_f32()+0.5)/96.0-0.5)*28.0
+                let tile = ((x+80.0)/5.0).to_u64()+32*((y+80.0)/5.0).to_u64()
+                let cell = 8+2*tile
+                let nearest: f32 = 1000.0
+                let slope: f32 = 0.0
+                for q in chart[cell].to_u64()..chart[cell+1].to_u64() {
+                    let a = chart[q].to_u64()
+                    let dx = chart[a+4]-chart[a]
+                    let dy = chart[a+5]-chart[a+1]
+                    let px = x-chart[a]
+                    let py = y-chart[a+1]
+                    let u = std.num.clamp((px*dx+py*dy)/(dx*dx+dy*dy),0.0,1.0)
+                    let d = std.f32.sqrt((px-u*dx)*(px-u*dx)+(py-u*dy)*(py-u*dy))
+                    if d<nearest {
+                        nearest = d
+                        slope = dy/std.num.max(0.001,dx)
+                    }
+                }
+                let wake: f32 = 0.0
+                for q in chart[cell+2048].to_u64()..chart[cell+2049].to_u64() {
+                    let a = chart[q].to_u64()
+                    let dx = x-chart[a]-0.39
+                    let dy = y-chart[a+1]
+                    let w = std.num.max(0.0,1.0-0.62*dx*dx-1.55*dy*dy)
+                    wake = std.num.max(w,wake)
+                    slope += w*dy*1.44
+                }
+                let deep = std.num.clamp(1.0-nearest/radius,0.0,1.0)
+                buf.push_byte(channel_byte(0.21+deep*0.79-0.42*wake))
+                buf.push_byte(channel_byte(0.5+0.45*slope))
+                buf.push_byte(channel_byte(deep))
+                buf.push_byte(channel_byte(wake))
+            }
+        }
+    }
+}
+
+priv fn knot(p: bloodshot.V3,r: f32) -> bloodshot.BranchKnot3D {
+    bloodshot.BranchKnot3D { center:p,radius:r }
+}
+
+priv fn plant(k: u64,n: u64) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let species = (k-122)/2
+    let pine = species<3
+    let seed = species.to_f32()*0.97
+    let wood = k%2 == 0
+    let radius = if pine { 0.021f32 } else { 0.033 }
+    let lean = v(std.f32.cos(seed)*0.072,1.0,std.f32.sin(seed)*0.056)
+    if wood {
+        m.trunk([knot(v(0.0,-0.036,0.0),radius*1.6),knot(lean.mul(0.18),radius),
+            knot(lean.mul(0.59),radius*0.71),knot(lean.mul(0.97),0.003)],
+            bloodshot.RootFlare3D { height:0.142,spread:0.027 },[],k,n/2+2)
+    }
+    let branches: u64 = if n == 24 { 49 } else if n == 14 { 27 } else { 15 }
+    for i in 0..branches {
+        let t = i.to_f32()/branches.to_f32()
+        let a = i.to_f32()*2.39996+seed
+        let dir = v(std.f32.sin(a),0.0,std.f32.cos(a))
+        let cross = v(dir.z,0.0,-dir.x)
+        let start = lean.mul((if pine { 0.14 } else { 0.33 })+t*(if pine { 0.82 } else { 0.52 }))
+        let width = if pine { (0.24-0.18*t)*(0.83+0.18*seed) } else { 0.27-0.13*t }
+        let tip = start.add(dir.mul(width*(0.9+0.2*std.f32.cos(a*7.0)))).add(v(0.0,
+            if pine { 0.081*t-0.048 } else { 0.25-0.14*t },0.0))
+        let mid = start.add(tip).mul(0.5).add(v(0.0,-0.031,0.0))
+        if wood {
+            if n>8 || !pine {
+                m.branch([knot(start,radius*0.39),knot(mid,0.0048),knot(tip,0.0013)],i,4)
+            }
+        } else {
+            let fans: u64 = if n>14 { 6 } else if n>8 { 4 } else { 3 }
+            for j in 0..fans {
+                let b = j.to_f32()*2.61+a
+                let leaf = cross.mul(std.f32.cos(b)).add(v(0.0,std.f32.sin(b),0.0))
+                let w = if pine { width*0.39 } else { 0.112 }
+                let edge = leaf.mul(w*(if n>8 { 1.0 } else { 1.35 }))
+                let base = if pine { start } else { mid }
+                let end = tip.add(leaf.mul(w*0.56)).add(dir.mul(w*0.51))
+                facet(mut m,base.sub(edge),base.add(edge),end.add(edge.mul(0.51)),end.sub(edge.mul(0.51)))
+            }
+        }
+    }
+    m
+}
+
+// Pack albedo variation, tangent slopes and roughness from Bloodshot PBR
+// swatches. Keep the in-game palette independent of the source pigment.
+priv fn surfaces(mut buf: std.bytes.Bytes) -> u8 {
+    for name in ["steel_brushed","enamel_rolled_crimson","linen_natural","timber_weathered","stoneware_urn","rubber_matte"] {
+        let .Some(spec) = materials.find(name) else { return 1 }
+        let g = bloodshot.Geometry3D {}
+        let pair = try { bloodshot.materials.bake_material(mut g,spec,128,128,1.0,7u32)? } catch { _ => return 1 }
+        let sw = pair.1
+        let size: u64 = 16384
+        let normal = sw.normal.index>0u32
+        let rough = size+4+if normal { size*2+2 } else { 0 }
+        assert sw.albedo.index == 1u32 && sw.roughness.index>0u32
+        for i in 0..size {
+            let color = g.maps[2+i]&255u32
+            let xy = if normal { g.maps[size+4+i*2] } else { 0x80008000u32 }
+            let grain = (g.maps[rough+i]&255u32)<<24u32
+            buf.push_u32_le(color|(xy&0xff00u32)|((xy>>8u32)&0xff0000u32)|grain)
+        }
+    }
+    0
+}
+
+// A single loft follows the insect's head, thorax and abdomen. Paired
+// sweep meshes articulate the two alternating sets of feet at long range.
+priv fn frontier(k: u64,n: u64) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    if k<=161 {
+        let rows: Vec<Vec<bloodshot.V3>> = []
+        let a = [0.12f32,0.51,0.59,0.52,0.61,0.54,0.385,0.15]
+        for i in 0..8 {
+            let row: Vec<bloodshot.V3> = []
+            let r = a[i]
+            for j in 0..n {
+                let theta = std.f32.TAU*j.to_f32()/n.to_f32()
+                let x = std.f32.cos(theta)
+                let y = std.f32.sin(theta)
+                let ridge = if k==160 { 0.46f32 } else if k==161 { 0.29 } else { 0.14 }
+                row.push(v(r*x,0.21+r*y*0.86+ridge*(1.0-x*x)*(1.0-i.to_f32()/7.0),i.to_f32()*0.296-1.1))
+            }
+            rows.push(move row)
+        }
+        return bloodshot.mesh_loft(rows.view_of(),bloodshot.LoftSpec { cap:true })
+    }
+    if k<=164 {
+        let count = k-160
+        for j in 0..count {
+            let z = ((count-1).to_f32()*0.5-j.to_f32())*0.52
+            let d: f32 = if j%2==0 { 1.0 } else { -1.0 }
+            let path = [bloodshot.section3d(v(d*0.25,-0.03,z*0.66),0.14,0.10),
+                bloodshot.section3d(v(d*0.8,0.29,z*0.94),0.106,0.108),
+                bloodshot.section3d(v(d*1.0,-0.13,z),0.074,0.063),
+                bloodshot.section3d(v(d*0.97,-0.712,z*1.15),0.031,0.045)]
+            m.sweep(path,v(0.0,0.0,1.0),if n>8 { 6 } else { 4 },1)
+        }
+    } else if k==165 {
+        for d in [-1.0f32,1.0] {
+            let path = [bloodshot.section3d(v(0.0,0.0,0.0),0.09,0.095),
+                bloodshot.section3d(v(d*0.92,0.21,-0.2),0.32,0.073),
+                bloodshot.section3d(v(d*1.72,0.33,-0.51),0.21,0.046),
+                bloodshot.section3d(v(d*2.03,0.48,-0.86),0.01,0.01)]
+            m.sweep(path,v(0.0,0.0,1.0),6,1)
+        }
+    } else if k==166 {
+        // Recessed structural piers with reinforcing bands and a tapered cap.
+        plate(mut m,v(0.0,0.0,0.0),v(0.91,1.0,0.91),0.24,0.69,n>8)
+        for side in [-1.0f32,1.0] {
+            plate(mut m,v(0.33*side,-0.09,0.0),v(0.32,0.81,1.0),0.22,0.63,n>8)
+        }
+        for j in [-0.41f32,0.27,0.44] {
+            plate(mut m,v(0.0,j,0.0),v(1.0-j*0.4,0.071,1.04-j*0.32),0.18,0.99,n>8)
+        }
+    } else {
+        plate(mut m,v(0.0,0.0,0.0),v(1.0,1.0,0.76),0.092,0.98,n>8)
+        for i in 0..6 {
+            plate(mut m,v(0.0,i.to_f32()*0.151-0.378,0.413),v(0.94,0.14,0.23),0.076,0.94,n>8)
+        }
+    }
+    m
+}
+
+priv fn library() -> bloodshot.Geometry3D fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    for n in [24u64, 14, 8] {
+        for k in 17..LIMIT {
+            let m = if k < 41 { cast(k,n) } else if k<63 { fauna(k,n == 24) }
+                else if k == 63 || k>=116 && k<=121 || k>=138 && k<150 { stone(k,n)? }
+                else if k>=159 { frontier(k,n) }
+                else if k>=150 { insignia(k) }
+                else if k>=122 && k<=133 { plant(k,n) }
+                else if k == 134 { bloodshot.mesh_grid(n*5,n,1.0,1.0) }
+                else { machinery(k,n) }
+            let id = g.add(move m)
+            assert id.index.to_u64()+1 == g.spans.len()/4
+        }
+    }
+    g
+}
+
+// Write the same geometry as the inspection scene, with absolute Metal indices.
+priv fn pack(path: str) -> u8 needs { std.sys.Fs } {
+    let g = try { library()? } catch { _ => return 1 }
+    let buf = std.bytes.Bytes.new()
+    buf.push_u32_le(0x44524d33u32)
+    buf.push_u32_le((g.spans.len()/4).to_u32())
+    buf.push_u32_le((g.vertices.len()*4).to_u32())
+    buf.push_u32_le((g.indices.len()*4).to_u32())
+    for j in 0..g.spans.len()/4 {
+        buf.push_u32_le(g.spans[4*j+2])
+        buf.push_u32_le(g.spans[4*j+3])
+        let k = 17+j%(LIMIT-17)
+        let mat: u32 = match k {
+            166 | 167 | 64 | 68 | 80 | 81 | 82 | 83 | 84 | 85 | 87 | 89 | 90 | 91 | 92 | 93 | 94 | 95 => 1,
+            98 => 2,122 | 124 | 126 | 128 | 130 | 132 => 3,
+            63 | 67 | 116 | 117 | 118 | 119 | 120 | 121 | 136 => 4,
+            78 | 96 => 5,_ => 0,
+        }
+        let radius: f32 = 0.0
+        for i in 0..g.spans[j*4+1].to_u64() {
+            let a = (g.spans[j*4].to_u64()+i)*8
+            radius = std.num.max(radius,v(g.vertices[a],g.vertices[a+1],g.vertices[a+2]).length())
+        }
+        buf.push_u32_le(mat)
+        buf.push_u32_le(radius.to_bits())
+    }
+    for i in 0..g.vertices.len() {
+        let value = g.vertices[i]
+        assert std.f32.is_finite(value)
+        if i%8 == 7 { value = 1.0-value }
+        buf.push_u32_le(value.to_bits())
+    }
+    for j in 0..g.spans.len()/4 {
+        let offset = g.spans[4*j+2].to_u64()
+        for i in 0..g.spans[4*j+3].to_u64() {
+            let ix = g.indices[offset+i]
+            assert ix < g.spans[4*j+1]
+            buf.push_u32_le(ix+g.spans[4*j])
+        }
+    }
+    if surfaces(mut buf) != 0 { return 1 }
+    try { streams(mut buf)? } catch { _ => return 1 }
+    try { std.sys.Fs.write_atomic(path,buf.view_of())? } catch { _ => return 1 }
+    0
+}
+
+priv struct Rack {
+    parts: Vec<bloodshot.MeshId>
+    card: bloodshot.MeshId
+}
+
+impl bloodshot.Painter for Rack {
+    fn draw(r: Rack, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
+        view.stack("forge",ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let eye = v(0.0,3.0,43.0)
+            let cam = bloodshot.Camera3D.photograph(eye,v(0.0,0.0,0.0),13.5,0.31,0.53,5.6)
+            stage.scene3d.begin_shutter(cam,cam,bloodshot.Trace3D {
+                spp: 12u32, bounces: 3u32, environment: v(0.028,0.045,0.068), exposure: 1.3
+            })
+            let t = bloodshot.secs(sample.t_ns)
+            for i in 0..r.parts.len() {
+                let x = (i%24).to_f32()*1.05-12.075
+                let y = 7.2-(i/24).to_f32()*0.9
+                let a = t*3.14159
+                let pose = bloodshot.Transform3D { origin: v(x,y,0.0), x: v(std.f32.cos(a),0.0,std.f32.sin(a)),
+                    z: v(-std.f32.sin(a),0.0,std.f32.cos(a)) }
+                let c = if i%24 >= 4 && i%24 <= 6 { v(0.44,0.13,0.055) } else { v(0.28,0.38,0.45) }
+                stage.scene3d.instance(r.parts[i],pose,bloodshot.Material3D { albedo: c, metallic: 0.58, roughness: 0.32 })
+            }
+            stage.scene3d.area_light(r.card,v(-3.4,6.0,5.0),v(0.0,0.0,0.0),v(0.0,1.0,0.0),6.0,4.0,v(519.0,466.0,394.0))
+            stage.scene3d.area_light(r.card,v(4.6,3.0,-2.0),v(0.0,0.0,0.0),v(0.0,1.0,0.0),3.0,5.0,v(260.0,406.0,594.0))
+        }
+    }
+}
+
+priv fn film() -> bloodshot.Scene<Rack> fails { bloodshot.Error } {
+    let g = library()?
+    let parts: Vec<bloodshot.MeshId> = []
+    for i in 0..g.spans.len()/4 { parts.push(bloodshot.MeshId { index:i.to_u32() }) }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Workshop")
+    seq.seek(bloodshot.ms(2000))
+    bloodshot.Scene<Rack> { title: "Dawn Relay Foundry", duration_ns: bloodshot.ms(2000),
+        rig: Rack { parts: move parts, card: g.add(bloodshot.Mesh3D.panel()) }, geometry: move g,
+        spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: [] }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        let args = std.os.args()
+        if args.len() == 2 && args[0] == "--bank" { return pack(args[1]) }
+        let params = try { bloodshot.FilmParams.parse(std.os.args())? } catch { u => return cli.report(u) }
+        try {
+            params.apply_cli_overrides()?
+            match params.finish()? {
+                .Some(opts) => bloodshot.run_scene_cli(film()?, opts)
+                .None => 0u8
+            }
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln(e.detail)
+                1u8
+            }
+        }
+    }
+}

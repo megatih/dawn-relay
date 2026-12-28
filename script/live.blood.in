@@ -1,0 +1,69 @@
+// Load the earned deployment for each checkpoint, replay the approach,
+// then present live frames with normal AppKit controls. Shift between
+// assisted and manual steering with the right and left arrows respectively.
+pub fn main() -> u8 {
+    provide { Platform,std.sys.Host } {
+        let dir = std.sys.Env.var("RELAY_REPLAY") ?? return 2
+        if Platform.open()!=0 { return 1 }
+        prepare_audio()
+        let key = InputState {}
+        let resume = std.sys.Env.var("RELAY_BOSSES") ?? ""
+        for m in [0u64,5,6,7,8,4,9,14,19,24] {
+            if !resume.is_empty() && objective(m)!=.Boss { continue }
+            let s = read_save("$dir/level-${m+1}")
+            assert s.cleared==m && s.checkpoint==m+1
+            let g = new_game(s)
+            player_input(mut g,InputState { enter:1 })
+            assert g.screen==.Flight && g.mission==m
+            let boss = objective(m)==.Boss
+            let stop = length_ticks(g.battle)-(if boss { 120 } else { 485 })
+            let counter: u64 = 0
+            let assist = true
+            while g.battle.tick<stop {
+                let b = g.battle
+                let x = frontier_pilot(b)
+                let c = camera(g,key.aspect)
+                update(mut g,InputState { elapsed:1.0/60.0,moved:1,x:project(c,x,0.0,3.0).x/c.width,y:0.5,
+                    priority:if counter==0 { 1 } else { 0 },pulse:if counter%120==0 { 1 } else { 0 },
+                    heavy:if b.heavy==100 { 1 } else { 0 } })
+                counter += 1
+                assert g.screen==.Flight
+            }
+            g.cue = 0
+            g.extra = 0
+            let shown: u64 = 0
+            while Platform.next(mut key)!=0 {
+                if g.screen==.Report {
+                    shown += 1
+                    if shown>150 { break }
+                }
+                if key.enter==1 && (g.screen==.Report || g.screen==.Summary) { break }
+                if key.forward==1 { assist = true }
+                if key.back==1 { assist = false }
+                if assist && g.screen==.Flight && key.pause==0 && key.inactive==0 {
+                    if key.left==0 && key.right==0 && key.moved==0 {
+                        let c = camera(g,key.aspect)
+                        key.moved = 1
+                        key.y = 0.5
+                        key.x = project(c,frontier_pilot(g.battle),0.0,3.0).x/c.width
+                    }
+                    if counter%120==0 { key.pulse = 1 }
+                    if g.battle.heavy==100 { key.heavy = 1 }
+                    counter += 1
+                }
+                key.elapsed = 1.0/60.0
+                update(mut g,key)
+                let frame = RenderFrame { cam:camera(g,key.aspect) }
+                draw(mut frame,mut g,key)
+                score_state(mut g,key.elapsed)
+                Platform.pointer(frame.cam.height,g.library.cursor.to_u32(),if frame.hot { 1 } else { 0 })
+                Platform.score(g.suite,g.intensity,g.battle.x*0.085)
+                Platform.draw(frame.cam,frame.objects,frame.effects,frame.panels,frame.labels.view_of(),g.cue,g.extra,0.4,0.6)
+                g.cue = 0
+                g.extra = 0
+            }
+            if g.screen!=.Report && g.screen!=.Summary { return 0 }
+        }
+    }
+    0
+}

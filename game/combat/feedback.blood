@@ -1,0 +1,121 @@
+namespace relay
+
+// A mask lets a hit, a pickup and a volley share a display frame, even on a slow frame.
+priv fn cue(index: u64) -> u64 { 1 << index }
+
+priv fn pickup_cue(kind: Bonus, value: u64) -> u64 {
+    let main = match kind {
+        .Troops => cue(7 + std.num.min(3, (value - 3) / 3)),
+        .Power => cue(11 + std.num.min(3, weapon_rank(value) - 1)),
+        .Shield => cue(15 + std.num.min(3, value - 1)),
+        _ => cue(19),
+    }
+    let extra = match kind {
+        .Troops => if value >= 15 { (value - 12) / 3 } else { 0 },
+        .Shield => if value >= 6 { (value - 3) / 3 } else { 0 },
+        .Power => if value >= 22 { 1 + (value - 22) / 4 } else { 0 },
+        _ => 0,
+    }
+    if extra > 0 { main | cue(53 + std.num.min(extra, 9)) } else { main }
+}
+
+priv fn record_kill(mut b: Simulation) {
+    b.kills += 1
+    b.heavy = std.num.min(100,b.heavy+1)
+    b.streak += 1
+    b.best = std.num.max(b.best, b.streak)
+    if b.streak % 20 == 0 {
+        b.bounty += 5
+        b.streak_ticks = 70
+        b.sound = b.sound | cue(20)
+    }
+    if b.streak % 50 == 0 {
+        if b.streak % 100 == 0 {
+            b.orbital += 2
+            inform(mut b, "Orbital strike")
+        } else {
+            b.reinforcements += 5
+            inform(mut b, "Missile barrage")
+        }
+    }
+    if b.freeze == 0 && b.charge < 100 {
+        b.charge = std.num.min(100, b.charge + 2 + b.lab)
+        if b.charge == 100 { b.sound = b.sound | cue(21) }
+    }
+}
+
+@derive(Copy)
+priv struct Losses {
+    count: u64 = 0
+    pulse: u64 = 0
+    hull: u64 = 0
+    cargo: u64 = 0
+    broken: u64 = 0
+    disabled: u64 = 0
+    system: u64 = 0
+}
+
+priv fn accumulate(mut loss: Losses, pulse: u64, hull: u64, cargo: u64, streak: u64, system: u64) {
+    loss.count += 1
+    loss.pulse += pulse
+    loss.hull += hull
+    loss.cargo += cargo
+    if streak > 0 { loss.broken += 1 }
+    if system != 0 {
+        loss.disabled += 1
+        loss.system = system
+    }
+}
+
+priv fn escape(mut b: Simulation,e: Enemy) {
+    let charge = b.charge
+    let cargo = b.cargo
+    let hull = b.integrity
+    if charge < 100 { b.charge -= std.num.min(4,charge) }
+    if e.kind == .Harvester { b.cargo -= std.num.min(cargo,15) }
+    let system = breach(mut b,e)
+    if b.escape_ticks < 48 { b.recent = Losses {} }
+    accumulate(mut b.recent,charge-b.charge,hull-b.integrity,cargo-b.cargo,b.streak,system)
+    accumulate(mut b.losses,charge-b.charge,hull-b.integrity,cargo-b.cargo,b.streak,system)
+    b.escaped += 1
+    b.streak = 0
+    if b.breach_fx == 0 {
+        b.breach_x = e.x
+        b.lanes_hit = 0
+        b.breach_fx = 36
+        b.sound = b.sound | cue(63)
+    }
+    b.lanes_hit = b.lanes_hit | cue(lane_of(e.x))
+    b.escape_ticks = 90
+    b.runners.push(e.clone())
+}
+
+priv fn decay_feedback(mut b: Simulation) {
+    if b.impact==0 { b.lost_job = 0 }
+    if b.gain_ticks > 0 { b.gain_ticks -= 1 }
+    if b.streak_ticks > 0 { b.streak_ticks -= 1 }
+    if b.breach_fx > 0 { b.breach_fx -= 1 }
+    if b.escape_ticks > 0 {
+        b.escape_ticks -= 1
+        if b.escape_ticks == 0 { b.recent = Losses {} }
+    }
+    // Escaped foes run past the camera. They cannot be targeted or cause a second hit.
+    let i = b.runners.len()
+    while i > 0 {
+        i -= 1
+        b.runners[i].age += 1
+        b.runners[i].dx = 0.0
+        b.runners[i].dz = 0.19
+        b.runners[i].z += 0.19
+        if b.runners[i].z > 10.0 { discard_at(mut b.runners, i) }
+    }
+}
+
+// Above the starting equipment tiers, layer a new coil or a delayed firing row
+// over the existing weapon and formation sounds instead of increasing gain.
+priv fn salvo_cue(power: u64, crew: u64) -> u64 {
+    let mix = cue(27 + weapon_rank(power)) | cue(33 + squad_rank(crew))
+    if power >= 22 { mix = mix | cue(43 + std.num.min(6, (power - 22) / 4)) }
+    if crew >= 15 { mix = mix | cue(50 + (crew - 15) / 3) }
+    mix
+}

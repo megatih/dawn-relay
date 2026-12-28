@@ -1,0 +1,199 @@
+namespace relay
+
+@derive(std.Json)
+priv struct SaveData {
+    checkpoint: u64 = 0
+    played: u64 = 0
+    version: u32 = 3
+    veteran_stars: u64 = 0
+    extra_pairs: u64 = 0
+    last_pairs: u64 = 0
+    known: u64 = 0
+    mastery: Vec<u64> = []
+    quiet: bool = false
+    best_wave: u64 = 0
+    defense_run: DefenseRun = DefenseRun {}
+    ratings: u64 = 0
+    cleared: u64 = 0
+    salvage: u64 = 0
+    barracks: u64 = 1
+    arsenal: u64 = 1
+    lab: u64 = 1
+    music: u64 = 4
+    effects: u64 = 6
+    shake: u64 = 7
+    detail: u64 = 10
+    grid: Grid = Grid {}
+    kit: Kit = Kit {}
+    run: Journey = Journey {}
+    serial: u64 = 0
+    records: u64 = 0
+    depth: u64 = 0
+    tier: u64 = 1
+    discoveries: u64 = 0
+    pairs: u64 = 0
+}
+
+priv fn facility(i: u64) -> str {
+    match i {
+        0 => "Barracks",
+        1 => "Arsenal",
+        _ => "Research Lab",
+    }
+}
+
+priv fn level(s: SaveData, i: u64) -> u64 {
+    match i {
+        0 => s.barracks,
+        1 => s.arsenal,
+        _ => s.lab,
+    }
+}
+
+priv fn cost(l: u64) -> u64 { 25 * l + 25 }
+
+priv fn upgrade(mut s: SaveData, i: u64) -> bool {
+    let l = level(s, i)
+    if l >= 4 || s.salvage < cost(l) || i > 2 { return false }
+    s.salvage -= cost(l)
+    match i {
+        0 => s.barracks += 1,
+        1 => s.arsenal += 1,
+        _ => s.lab += 1,
+    }
+    true
+}
+
+priv fn valid(s: SaveData) -> bool {
+    for i in 0..3 {
+        if level(s, i) < 1 || level(s, i) > 4 { return false }
+    }
+    for xp in s.mastery { if xp > 1000000000 { return false } }
+    if s.best_wave > 1000000 { return false }
+    for i in plots(s)..25 { if site(s.grid,i) != 0 { return false } }
+    if s.checkpoint > 52 || s.played > 999999999999 { return false }
+    if s.checkpoint == 51 && (s.cleared < 3 || s.run.route == 0 || s.run.seed == 0) || s.checkpoint == 52 && (s.cleared == 0 || s.defense_run.seed == 0) { return false }
+    if s.checkpoint > 0 && s.checkpoint <= 50 {
+        let m = (s.checkpoint-1)%25
+        if m > s.cleared || (s.checkpoint>25 && !veteran_open(s,m)) { return false }
+    }
+    s.version == 3 && s.ratings < (1u64 << 50) && s.veteran_stars < (1u64 << 50) &&
+        s.mastery.len() <= 14 && fort_valid(s.defense_run) && s.cleared <= 25 && s.salvage <= 1000000000 &&
+        s.music <= 10 && s.effects <= 10 && s.shake <= 10 && s.detail <= 10 &&
+        valid_grid(s.grid) && kit_valid(s) && journey_valid(s)
+}
+
+priv fn decode_save(raw: str) -> Option<SaveData> {
+    let s = std.json.decode<SaveData>(raw) ?? return .None
+    if s.version == 1 {
+        if s.cleared > 5 || s.ratings > 1048575 { return .None }
+        s.ratings = (s.ratings & 1023) | ((s.ratings >> 10) << 30)
+        s.version = 2
+    }
+    if s.version == 2 {
+        if s.cleared > 15 || s.ratings >> 60 != 0 || s.grid.ranks >> 30 != 0 { return .None }
+        s.veteran_stars = s.ratings >> 30
+        s.ratings = s.ratings & 1073741823
+        s.version = 3
+    }
+    if valid(s) { .Some(s) } else { .None }
+}
+
+priv fn read_save(dir: str) -> SaveData needs { std.sys.Fs } {
+    for name in ["progress.json", "backup.json"] {
+        let raw = std.sys.Fs.read_text("$dir/$name") ?? ""
+        if decode_save(raw) is .Some(s) { return s }
+    }
+    SaveData {}
+}
+
+priv fn write_save(dir: str, s: SaveData) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let path = "$dir/progress.json"
+    let prev = std.sys.Fs.read_text(path) ?? ""
+    let data = std.json.encode(s)
+    let backup = if decode_save(prev).is_some() { prev } else { data.clone() }
+    std.sys.Fs.write_atomic("$dir/backup.json", backup)?
+    std.sys.Fs.write_atomic(path, data)?
+}
+
+// Two bits per mission. Earlier saves get the completion star from cleared.
+priv fn record_book(s: SaveData, veteran: bool) -> u64 { if veteran { s.veteran_stars } else { s.ratings } }
+
+priv fn stars(s: SaveData, m: u64, veteran: bool) -> u64 {
+    if s.cleared <= m { return 0 }
+    let saved = (record_book(s, veteran) >> (m * 2)) & 3
+    if veteran { saved } else { std.num.max(1, saved) }
+}
+
+priv fn goal(b: Simulation, index: u64) -> bool {
+    if b.phase != .Won { return false }
+    if index == 0 { return true }
+    if b.mission >= 4 {
+        let first = index == 1
+        match objective(b.mission) {
+            .Siege | .Escort | .Intercept => return if first { b.integrity >= 75 } else { b.best >= 60 },
+            .Sabotage => return if first { b.destroyed >= 5 } else { b.hits <= 10 },
+            .Boss => return if first { b.best >= 80 } else { (if b.defeated_at > 0 { b.defeated_at } else { b.tick }) <= length_ticks(b) + 1800 },
+            _ => {},
+        }
+    }
+    match index {
+        0 => true,
+        1 => b.best >= 80,
+        _ => b.escaped <= 3 && b.kills > 0,
+    }
+}
+
+priv fn rating(b: Simulation) -> u64 {
+    let score: u64 = 0
+    for index in 0..3 {
+        if goal(b, index) { score += 1 }
+    }
+    score
+}
+
+priv fn award(mut s: SaveData, b: Simulation) {
+    if b.phase != .Won { return }
+    let shift = b.mission * 2
+    let previous = (record_book(s, b.veteran) >> shift) & 3
+    let score = rating(b)
+    if score > previous {
+        let value = (score - previous) << shift
+        if b.veteran { s.veteran_stars += value } else { s.ratings += value }
+    }
+    s.cleared = std.num.max(s.cleared, b.mission + 1)
+    s.salvage = std.num.min(1000000000, s.salvage + reward(b))
+}
+
+
+priv fn medal(m: u64, index: u64) -> str {
+    if index == 0 { return "Mission clear" }
+    let first = index == 1
+    match objective(m) {
+        .Siege | .Escort | .Intercept => if first { "75% integrity" } else { "60 kill streak" },
+        .Sabotage => if first { if m == 17 { "5 ships" } else if m == 22 { "5 nests" } else { "5 cores" } } else { "≤10 hits" },
+        .Boss => if first { "80 kill streak" } else { "Boss in 30s" },
+        _ => if first { "80 kill streak" } else { "≤3 escapes" },
+    }
+}
+
+priv fn mission_orders(m: u64,expedition: bool) -> str {
+    let n = if expedition { "two" } else { "four" }
+    if m==16 && expedition { return "Recover one stranded vehicle" }
+    match m {
+        15 => return "Dodge the lightning strikes", 16 => return "Recover two stranded vehicles",
+        17 => return "Shoot down $n deployment ships", 18 => return "Keep the generators online",
+        20 => return "Hunt cloaked phantoms", 21 => return "Survive the meteor bombardment",
+        22 => return "Burn out $n regenerating nests", 23 => return "Protect the civilian evacuation",
+        _ => {},
+    }
+    match objective(m) {
+        .Siege => "Defend your Relay against breaches",
+        .Escort => "Keep the convoy intact",
+        .Intercept => "Intercept runners before they escape",
+        .Sabotage => "Destroy $n marked power cores",
+        .Boss => "Break the armor and destroy the boss",
+        .Advance => "Survive the crossing",
+    }
+}

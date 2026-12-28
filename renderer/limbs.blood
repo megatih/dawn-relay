@@ -1,0 +1,133 @@
+namespace relay
+
+@derive(Copy)
+priv struct Joint { x: f32, y: f32, z: f32 }
+
+priv fn joint(x: f32,y: f32,z: f32) -> Joint { Joint { x,y,z } }
+
+priv fn distance3(a: Joint,b: Joint) -> f32 {
+    let x = a.x-b.x
+    let y = a.y-b.y
+    let z = a.z-b.z
+    std.f32.sqrt(x*x+y*y+z*z)
+}
+
+// Intersect the femur and tibia spheres in the outward bend plane. The
+// side vector is perpendicular to the hip-to-ankle axis even on a turn.
+priv fn bend(hip: Joint,ankle: Joint,upper: f32,lower: f32,side: f32) -> Joint {
+    let dx = ankle.x-hip.x
+    let dy = ankle.y-hip.y
+    let dz = ankle.z-hip.z
+    let dist = std.num.max(0.00001,distance3(hip,ankle))
+    let forward = 0.5*(dist+(upper*upper-lower*lower)/dist)
+    let length = std.f32.sqrt(std.num.max(0.0,upper*upper-forward*forward))
+    let plane = std.f32.sqrt(dx*dx+dy*dy)
+    let k = forward/dist
+    if plane < 0.0001 { return joint(hip.x+side*length,hip.y,hip.z+dz*k) }
+    let lift = side*length/plane
+    joint(hip.x+dx*k-dy*lift,hip.y+dy*k+dx*lift,hip.z+dz*k)
+}
+
+priv fn bone(mut f: RenderFrame,k: u32,a: Joint,b: Joint,w: f32,h: f32,color: u32) {
+    let dx = b.x-a.x
+    let dy = b.y-a.y
+    let dz = b.z-a.z
+    let d = std.f32.sqrt(dx*dx+dz*dz)
+    shape(mut f,k,(a.x+b.x)*0.5,(a.y+b.y)*0.5,(a.z+b.z)*0.5,w,h,
+        std.f32.sqrt(d*d+dy*dy)*1.065,color,-std.f32.atan2(dx,dz),-std.f32.atan2(dy,d),0.0,0.0)
+}
+
+priv fn leg_foot(e: Enemy,s: Stride,j: u64,x: f32,z: f32,lag: f32) -> Joint {
+    if !e.gait.active {
+        let side: f32 = if j%2 == 0 { -1.0 } else { 1.0 }
+        return joint(x+side*leg_span(e.kind,s,j/2),DECK_Y,z+row_z(e.kind,s,j/2))
+    }
+    let p = e.gait.feet[j]
+    joint(p.x+(p.px-p.x)*lag,DECK_Y+(p.lift+(p.before-p.lift)*lag)*(1.0-e.collapse),p.z+(p.pz-p.z)*lag)
+}
+
+priv fn stride_angle(e: Enemy,lag: f32) -> f32 {
+    (e.gait.phase-e.gait.delta*lag)*std.f32.TAU
+}
+
+priv fn keel_y(e: Enemy,age: f32,lag: f32) -> f32 {
+    let s = stride_for(e.kind)
+    let cycle = stride_angle(e,lag)
+    let breathing = 0.018*std.f32.sin(age*0.053+(e.id%13).to_f32())
+    let heave = 0.035*std.f32.cos(cycle*2.0)*e.gait.pace
+    let pounce = e.gait.air+(e.gait.last_air-e.gait.air)*lag
+    let crouch = if e.kind == .Widow { 0.15*bounded(1.0-magnitude(age-109.0)/13.0,0.0,1.0) } else { 0.0 }
+    s.scale*(0.713+breathing+heave-crouch-0.22*e.collapse)+pounce
+}
+
+priv fn tail_x(e: Enemy,pair: u64,age: f32) -> f32 {
+    if e.kind != .Eater { return 0.0 }
+    let u = pair.to_f32()
+    0.084*u*std.f32.sin(age*0.039-u*0.67)
+}
+
+@derive(Copy)
+priv struct LegChain {
+    hip: Joint, knee: Joint, ankle: Joint, upper: f32, lower: f32
+}
+
+priv fn leg_joints(e: Enemy,s: Stride,j: u64,x: f32,y: f32,z: f32,age: f32,toe: Joint) -> LegChain {
+    let pair = j/2
+    let side: f32 = if j%2 == 0 { -1.0 } else { 1.0 }
+    let factor = if e.kind == .Eater { 1.0-0.076*pair.to_f32() } else { 1.0 }
+    let span = leg_span(e.kind,s,pair)
+    let hip = joint(x+tail_x(e,pair,age)+side*span*0.486,y*0.852*factor,z+row_z(e.kind,s,pair)*(if e.kind == .Eater { 1.0 } else { 0.94 }))
+    let ankle = joint(toe.x,toe.y+s.pad*factor*0.355,toe.z)
+    let bone_scale = s.scale*(0.42+0.58*factor)
+    let upper = bone_scale*0.671
+    let lower = bone_scale*0.767
+    let knee = bend(hip,ankle,upper,lower,side)
+    LegChain { hip,knee,ankle,upper,lower }
+}
+
+priv fn legs(mut f: RenderFrame,e: Enemy,x: f32,y: f32,z: f32,age: f32,lag: f32,shell: u32) {
+    let s = stride_for(e.kind)
+    let mechanical = e.kind == .Cathedral || e.kind == .Walker
+    let boss = boss_unit(e.kind)
+    let near = boss || z > -15.0 || f.cam.biome == 0.0
+    let dark: u32 = if mechanical { 0x28353b } else { 0x32252b }
+    let scale = s.scale
+    for j in 0..2*s.pairs {
+        let side: f32 = if j%2 == 0 { -1.0 } else { 1.0 }
+        let pair = j/2
+        let toe = leg_foot(e,s,j,x,z,lag)
+        let factor = if e.kind == .Eater { 1.0-0.076*pair.to_f32() } else { 1.0 }
+        let pad = s.pad*factor
+        let width = scale*factor*(if mechanical { 0.297 } else if boss { 0.239 } else { 0.198 })
+        let joints = leg_joints(e,s,j,x,y,z,age,toe)
+        let hip = joints.hip
+        let knee = joints.knee
+        let ankle = joints.ankle
+        bone(mut f,if mechanical { 57 } else { 46 },hip,knee,width,width*1.08,shell)
+        bone(mut f,47,knee,ankle,width*0.88,width*0.89,dark)
+        shape(mut f,48,toe.x,toe.y,toe.z+pad*0.19,pad,pad*0.59,pad*1.63,dark,-side*0.15,0.0,0.0,0.0)
+        if near {
+            shape(mut f,55,knee.x,knee.y,knee.z,width*1.1,width*1.04,width*1.11,
+                shell,-side*0.58,0.12,side*0.21,0.0)
+            if mechanical {
+                shape(mut f,56,knee.x+side*width*0.58,knee.y,knee.z,width*0.94,width*0.94,width*0.52,
+                    0xb69360,side*1.571,0.0,0.0,0.0)
+            }
+            let press = bounded(1.0-(toe.y-DECK_Y)/(s.lift*0.86),0.0,1.0)
+            effect(mut f,3,toe.x,DECK_Y+0.009,toe.z+pad*0.16,pad*2.15,0.0,pad*2.64,0x100e17,0.8*press,0.0)
+        }
+        if boss {
+            shape(mut f,55,hip.x,hip.y,hip.z,width*1.69,width*1.46,width*1.43,dark,0.0,0.0,0.0,0.0)
+            shape(mut f,if mechanical { 55 } else { 53 },knee.x,knee.y+0.24*width,knee.z,width*1.45,width*1.46,width*1.92,
+                shell,-side*1.13,-0.16,side*0.41,0.0)
+            let spur = joint(knee.x-side*0.21*width,knee.y-width*0.55,knee.z-width*0.2)
+            let joint_end = joint(ankle.x,ankle.y+width*0.65,ankle.z-width*0.1)
+            bone(mut f,if mechanical { 57 } else { 50 },spur,joint_end,width*0.36,width*0.34,if mechanical { 0xb9a079 } else { 0x794742 })
+            shape(mut f,55,ankle.x,ankle.y,ankle.z,width*0.71,width*0.68,width*0.76,shell,0.0,0.0,0.0,0.0)
+            for d in [-1.0f32,1.0f32] {
+                shape(mut f,48,toe.x+pad*0.22*d,toe.y,toe.z+pad*0.81,pad*0.37,pad*0.38,pad*1.04,
+                    if mechanical { 0x78868a } else { 0xc49a70 },-d*0.1,0.0,0.0,0.0)
+            }
+        }
+    }
+}

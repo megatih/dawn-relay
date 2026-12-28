@@ -1,0 +1,13 @@
+Package {
+    name: "relay"
+    entry: "relay.main"
+    toolchain: "0.0.25"
+    ffi: Ffi {
+        symbols: ["dawn_*"]
+        macos: Link {
+            c_sources: ["native/host.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["AppKit", "Metal", "MetalKit", "MetalFX", "QuartzCore", "AVFoundation"]
+        }
+    }
+}

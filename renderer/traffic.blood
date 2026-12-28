@@ -1,0 +1,194 @@
+namespace relay
+
+priv const CERAMIC: u32 = 0xd9d6c9
+priv const ALLOY: u32 = 0x71808a
+priv const GRAPHITE: u32 = 0x253440
+priv const GLASS: u32 = 0x102936
+priv const AMBER: u32 = 0xdc7024
+
+priv fn part(mut f: RenderFrame,k: u32,x: f32,y: f32,z: f32,w: f32,h: f32,d: f32,c: u32) {
+    shape(mut f,k,x,y,z,w,h,d,c,0.0,0.0,0.0,0.0)
+}
+
+// Parts share a local datum. Pitch banks a craft about its longitudinal X axis.
+priv fn attach(mut f: RenderFrame,start: u64,p: FlightPath) {
+    let cs = std.f32.cos(p.yaw)
+    let sn = std.f32.sin(p.yaw)
+    let c = std.f32.cos(p.bank)
+    let s = std.f32.sin(p.bank)
+    for j in start..f.objects.len() {
+        let v = f.objects[j]
+        let z = v.z*c+v.y*s
+        f.objects[j].x = p.x+v.x*cs-z*sn
+        f.objects[j].z = p.z+v.x*sn+z*cs
+        f.objects[j].y = p.y+v.y*c-v.z*s
+        if p.bank == 0.0 {
+            f.objects[j].yaw += p.yaw
+        } else {
+            // Compose bank with the fitting's existing rotation, including
+            // nozzle tilt. Adding Euler angles would shear the engine mounts.
+            let cr = std.f32.cos(v.roll)
+            let sr = std.f32.sin(v.roll)
+            let cy = std.f32.cos(v.yaw)
+            let sy = std.f32.sin(v.yaw)
+            let along = cr*cy
+            let across = c*cr*sy+s*sr
+            f.objects[j].yaw = p.yaw+std.f32.atan2(across,along)
+            f.objects[j].roll = std.f32.atan2(c*sr-s*cr*sy,std.f32.sqrt(along*along+across*across))
+            f.objects[j].pitch = v.pitch+std.f32.atan2(s*cy,c*cr+s*sy*sr)
+        }
+    }
+}
+
+priv fn engine(mut f: RenderFrame,x: f32,y: f32,z: f32,size: f32,tilt: f32,on: f32) {
+    let axis = 1.570796+tilt
+    let face = x+0.756*size*std.f32.cos(tilt)
+    let intake = y+0.756*size*std.f32.sin(tilt)
+    shape(mut f,135,face,intake,z,size*0.69,size*0.044,size*0.69,ALLOY,0.0,f.cam.time*on*18.0,axis,0.0)
+    shape(mut f,71,face,intake,z,size*0.175,size*0.167,size*0.174,GRAPHITE,0.0,0.0,axis,0.0)
+    for i in 0..6 {
+        let along = [0.0f32,-0.47,-0.82,0.66,0.73,-1.02]
+        let diam = [1.0f32,1.04,0.93,0.93,0.67,0.54]
+        let len = [1.32f32,0.16,0.46,0.14,0.03,0.04]
+        let id = [74u32,72,137,70,71,71]
+        let color = [GRAPHITE,ALLOY,0x4c5363,0xbcbbae,0x0c1624,0x7aeafc]
+        let d = size*diam[i]
+        let dist = size*along[i]
+        shape(mut f,id[i],x+dist*std.f32.cos(tilt),y+dist*std.f32.sin(tilt),z,d,size*len[i],d,
+            color[i],0.0,0.0,axis,if i == 5 { on } else { 0.0 })
+    }
+}
+
+priv fn aircraft(mut f: RenderFrame,i: u64,p: FlightPath) {
+    let first = f.objects.len()
+    let colors = [CERAMIC,0xbaafa0,0x677688,0xe2dbca,0x9a6846,0x626c65]
+    let wings = [2.16f32,1.68,2.74,2.36,1.43,1.89]
+    let lengths = [5.3f32,6.8,6.2,5.1,4.5,5.8]
+    let cargo = i == 1 || i == 5
+    let shade = colors[i]
+    let span = wings[i]
+    let len = lengths[i]
+    let width: f32 = if cargo { 2.14 } else { 1.38 }
+    let ht: f32 = if cargo { 1.65 } else { 1.06 }
+    let power = 1.0-p.gear*0.89
+    part(mut f,80u32+i.to_u32(),0.0,0.0,0.0,len,ht,width,shade)
+    part(mut f,80,len*0.202,-ht*0.013,0.0,len*0.54,ht*0.86,width*0.87,shade)
+    part(mut f,86,len*0.183,ht*0.191,0.0,len*0.39,ht*0.554,width*0.71,GLASS)
+    for s in [-1.0f32,1.0] {
+        link(mut f,len*0.167,ht*0.459,0.0,len*0.224,ht*0.207,width*0.31*s,0.058,GRAPHITE,0.0)
+        part(mut f,65,len*0.11,ht*0.27,s*width*0.336,len*0.131,0.091,0.129,ALLOY)
+        part(mut f,69,-len*0.292,ht*0.146,s*width*0.439,0.63,0.346,0.118,GRAPHITE)
+        part(mut f,64,-len*0.113,ht*0.336,s*width*0.368,len*0.22,0.125,0.304,ALLOY)
+    }
+    if cargo {
+        let ramp = p.gear*ease_in(1.8-magnitude(wrap_span(f.cam.time,36.0)-1.8))
+        part(mut f,65,-len*0.49,0.0,0.0,0.24,1.02,1.2,GRAPHITE)
+        shape(mut f,65,-len*0.512-0.79*ramp,0.19-1.0*ramp,0.0,0.099,1.64,1.14,ALLOY,0.0,1.086*ramp,0.0,0.0)
+        for s in [-1.0f32,1.0] {
+            part(mut f,69,-len*0.484,0.0,0.69*s,0.31,0.76,0.231,GRAPHITE)
+            lamp(mut f,-len*0.51,0.23,s*0.57,0.082,0.109,0.069,0xff6033)
+        }
+    }
+    part(mut f,68,-len*0.102,ht*0.41,0.0,len*0.38,0.25,width*0.58,GRAPHITE)
+    part(mut f,69,-len*0.14,ht*0.42,0.0,0.93,0.33,0.51,ALLOY)
+    part(mut f,88,len*0.26,-ht*0.36,0.0,1.63,0.28,0.46,GRAPHITE)
+    lamp(mut f,len*0.26+0.8,-ht*0.35,0.0,0.09,0.091,0.21,0xffd684)
+    for side in [-1.0f32,1.0] {
+        let z = span*side
+        let offset = side*width*0.42
+        let flip: f32 = if side<0.0 { 3.14159 } else { 0.0 }
+        shape(mut f,87,-0.4,0.03,z*0.61,len*0.53,0.27,span,shade,0.0,flip,0.0,0.0)
+        shape(mut f,77,-len*0.346,0.51,side*0.636,1.5,0.14,1.43,if i%2 == 0 { AMBER } else { shade },0.0,-side*1.14+flip,0.0,0.0)
+        part(mut f,65,-len*0.338,0.28,side*0.58,1.29,0.34,0.21,GRAPHITE)
+        let station = if cargo { z*1.08 } else { z*0.72 }
+        engine(mut f,-0.96,0.0,station,if cargo { 0.94 } else { 0.69 },p.gear*1.39,power)
+        part(mut f,64,-0.75,0.29,station,1.22,0.24,0.52,shade)
+        lamp(mut f,-0.65,0.12,z*1.061,0.19,0.052,0.09,if side>0.0 { 0xff4028 } else { 0x61ffc0 })
+        if cargo {
+            for j in 0..3 {
+                let x = j.to_f32()*0.95-1.68
+                part(mut f,64,x,-0.094,offset,0.86,1.13,0.54,if j == 0 { AMBER } else { shade })
+                part(mut f,65,x,0.24,offset+side*0.274,0.63,0.13,0.035,GRAPHITE)
+            }
+        } else {
+            part(mut f,88,0.19,-0.17,z*0.46,1.89,0.279,0.34,GRAPHITE)
+            engine(mut f,0.05,0.0,offset,0.34,0.0,0.74)
+            if i == 2 || i == 3 {
+                shape(mut f,77,1.19,0.04,side*0.73,0.76,0.12,1.26,ALLOY,0.0,flip,0.0,0.0)
+            }
+        }
+        if p.gear>0.01 {
+            for dx in [-1.55f32,1.55] {
+                let y = -0.39-0.74*p.gear
+                link(mut f,dx,-0.34,offset*0.73,dx-0.23,y,offset,0.144,ALLOY,0.0)
+                link(mut f,dx+0.34,-0.39,offset*0.77,dx-0.17,y+0.11,offset,0.059,GRAPHITE,0.0)
+                part(mut f,96,dx-0.17,y,offset,0.72,0.18,0.34,GRAPHITE)
+            }
+        }
+    }
+    attach(mut f,first,p)
+    for side in [-1.0f32,1.0] {
+        let z = side*span*(if cargo { 1.08 } else { 0.72 })
+        let back = -0.96-std.f32.cos(p.gear*1.39)*(if cargo { 1.03 } else { 0.76 })
+        let x = p.x+back*std.f32.cos(p.yaw)-z*std.f32.sin(p.yaw)
+        let y = p.y-z*std.f32.sin(p.bank)-0.93*std.f32.sin(p.gear*1.39)
+        flare(mut f,x,y,p.z+back*std.f32.sin(p.yaw)+z*std.f32.cos(p.yaw),1.76,0x61e2ff,power)
+    }
+}
+
+priv fn skiff(mut f: RenderFrame,x: f32,y: f32,z: f32,roll: f32) {
+    aircraft(mut f,0,FlightPath { x,y,z,yaw:0.0,bank:roll })
+}
+
+priv fn drone(mut f: RenderFrame,i: u64,p: FlightPath) {
+    let first = f.objects.len()
+    let colors = [CERAMIC,0xc58143,0x637279,0xbac2bb,0x44546b]
+    part(mut f,89u32+i.to_u32(),0.0,0.0,0.0,0.76,0.37,0.56,colors[i])
+    part(mut f,66,0.366,0.037,0.0,0.124,0.16,0.36,GLASS)
+    part(mut f,65,-0.086,0.169,0.0,0.34,0.048,0.231,GRAPHITE)
+    part(mut f,69,-0.09,0.19,0.0,0.265,0.19,0.019,ALLOY)
+    for d in [-1.0f32,1.0] {
+        shape(mut f,72,0.425,0.042,d*0.087,0.112,0.054,0.112,ALLOY,0.0,0.0,1.57,0.0)
+        shape(mut f,71,0.452,0.042,d*0.087,0.074,0.019,0.074,if d>0.0 { 0xff6438 } else { 0x5fdaff },0.0,0.0,1.57,0.81)
+        part(mut f,65,-0.17,0.132,d*0.173,0.25,0.081,0.053,AMBER)
+        part(mut f,65,-0.38,0.014,d*0.148,0.21,0.11,0.071,GRAPHITE)
+        lamp(mut f,-0.489,0.014,d*0.148,0.021,0.04,0.043,0x67def9)
+    }
+    part(mut f,88,0.147,-0.165,0.0,0.56,0.136,0.21,GRAPHITE)
+    lamp(mut f,0.437,-0.16,0.0,0.031,0.065,0.091,0x6bedff)
+    for side in [-1.0f32,1.0] {
+        let z = side*(0.467+i.to_f32()*0.035)
+        let count: u64 = if i == 2 || i == 4 { 2 } else { 1 }
+        for j in 0..count {
+            let x: f32 = if count == 1 { -0.063 } else if j == 0 { -0.31 } else { 0.31 }
+            part(mut f,64,x,0.0,z*0.49,0.164,0.128,0.45,ALLOY)
+            part(mut f,70,x,0.0,z,0.489,0.197,0.489,GRAPHITE)
+            part(mut f,72,x,0.077,z,0.51,0.047,0.51,colors[i])
+            part(mut f,71,x,0.0,z,0.11,0.193,0.11,ALLOY)
+            for j2 in 0..3 {
+                let a = side*f.cam.time*31.0+1.047*j2.to_f32()
+                shape(mut f,77,x,0.05,z,0.062,0.018,0.378,ALLOY,a,0.0,0.0,0.0)
+            }
+        }
+        if i == 1 || i == 3 {
+            let y = 0.053*std.f32.cos(f.cam.time*2.0)
+            link(mut f,0.0,0.0,side*0.2,0.226,y-0.32,side*0.28,0.071,GRAPHITE,0.0)
+            link(mut f,0.226,y-0.32,side*0.28,0.36,y-0.38,side*(0.19+y),0.053,AMBER,0.0)
+        }
+        if i == 4 { part(mut f,88,0.19,0.09,side*0.21,0.72,0.122,0.15,GRAPHITE) }
+    }
+    attach(mut f,first,p)
+}
+
+priv fn scout(mut f: RenderFrame,x: f32,y: f32,z: f32,a: f32) {
+    drone(mut f,4,FlightPath { x,y,z,yaw:-1.570796,bank:a })
+}
+
+priv fn traffic(mut f: RenderFrame) {
+    for i in 0..11 {
+        let p = flight_path(f.cam.time,i)
+        if i<6 && f.overview && p.z>4.0 && p.y>6.0 { continue }
+        if i<6 { aircraft(mut f,i,p) }
+        else { drone(mut f,i-6,p) }
+    }
+}

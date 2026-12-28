@@ -1,0 +1,545 @@
+namespace relay
+
+priv fn inside(f: RenderFrame, input: InputState, x: f32, y: f32, w: f32, h: f32) -> bool {
+    let px = input.x * f.cam.width
+    let py = input.y * f.cam.height
+    px >= x && px <= x + w && py >= y && py <= y + h
+}
+
+priv fn button(mut f: RenderFrame, input: InputState, x: f32, y: f32, w: f32, title: str, primary: bool, enabled: bool) -> bool {
+    let hover = enabled && inside(f, input, x, y, w, 58.0)
+    if hover { f.hot = true }
+    let back: u32 = if !enabled { 0x293849 } else if primary {
+        if hover { 0xffdf85 } else { 0xffbf45 }
+    } else if hover { 0x335379 } else { 0x233951 }
+    let front: u32 = if !enabled { 0x90a2b4 } else if primary { 0x122033 } else { 0xffffff }
+    rect(mut f, x, y + 4.0, w, 58.0, if primary && enabled { 0xbc6826 } else { 0x0b1624 }, 1.0, 9.0)
+    rect(mut f, x, y, w, 58.0, back, 1.0, 9.0)
+    label(mut f, x + w * 0.5, y + 28.0, title, 20.0, front, 2, 1)
+    hover && input.clicked == 1
+}
+
+priv fn icon_button(mut f: RenderFrame, input: InputState, x: f32, y: f32, symbol: str) -> bool {
+    let over = inside(f, input, x, y, 46.0, 46.0)
+    if over { f.hot = true }
+    rect(mut f, x, y, 46.0, 46.0, if over { 0x386081 } else { 0x0a1b2b }, 0.89, 10.0)
+    label(mut f, x + 23.0, y + 23.0, symbol, 20.0, 0xf1f9ff, 5, 1)
+    over && input.clicked == 1
+}
+
+priv fn facility_icon(i: u64) -> str {
+    match i {
+        0 => "person.2.fill",
+        1 => "scope",
+        _ => "atom",
+    }
+}
+
+priv fn badge_at(c: Camera,p: u64) -> Point {
+    let v = plot_pos(p)
+    let a = project(c,v.x,1.9,v.z)
+    Point { x:bounded(a.x,48.0,c.width-48.0),y:bounded(a.y-32.0,205.0,c.height-222.0) }
+}
+
+priv fn site_icon(k: u64) -> str {
+    if k >= 1 && k <= 3 { return facility_icon(k-1) }
+    match k {
+        4 => "bolt.fill", 5 => "flame.fill", 6 => "cross.fill", 7 => "shippingbox.fill",
+        8 => "shield.fill", 9 => "scope", 10 => "burst.fill", 11 => "snowflake",
+        12 => "antenna.radiowaves.left.and.right", 13 => "airplane", 14 => "bolt.horizontal.fill",
+        15 => "sparkles", 16 => "battery.100", 17 => "wrench.fill", 18 => "dot.radiowaves.left.and.right",
+        _ => "plus",
+    }
+}
+
+priv fn site_info(s: SaveData,p: u64) -> str {
+    let k = site(s.grid,p)
+    let l = plot_level(s,p)
+    if k == 12 { return "Fixed Relay   •   All sites connected   •   Power ${grid_load(s.grid)} / ${grid_supply(s.grid)}   •   ${plots(s)} plots" }
+    if k == 0 { return "Plot ${mission_number(p)}   •   Vacant   /   Click to build beside a connected structure" }
+    let price = if l == 4 { "Max level" } else if s.salvage >= cost(l) { "Upgrade for ${cost(l)}" } else { "Need ${cost(l)-s.salvage} more salvage" }
+    let detail = if k <= 3 { facility_details(s,k-1) }
+        else if k == 4 { "Supplies ${l+2} power" }
+        else if defense(k) { "Lane ${p%5+1}   •   Range ${23-3*row_of(p)}   •   ${watts(k)} power" }
+        else { "${plot_hint(k)}   •   ${support(s.grid,k)}/8 active tiers" }
+    "${building(k)}   /   Lv $l      •      $detail      •      $price"
+}
+
+priv fn colony_sites(mut f: RenderFrame,mut g: GameState,key: InputState) {
+    let s = g.save.clone()
+    let chosen: u64 = 25
+    let nearest: f32 = 9999.0
+    let px = f.cam.width*key.x
+    let py = f.cam.height*key.y
+    for i in 0..plots(s) {
+        let a = badge_at(f.cam,i)
+        let dx = magnitude(px-a.x)
+        let dy = py-a.y
+        if py < 186.0 || py > f.cam.height-146.0 { continue }
+        let pos = plot_pos(i)
+        let foot = project(f.cam,pos.x,0.4,pos.z)
+        let pad = magnitude(px-foot.x)<48.0 && magnitude(py-foot.y)<23.0
+        if !pad && (dx > 50.0 || dy < -16.0 || dy > 63.0) { continue }
+        let dist = if magnitude(dy) <= 15.0 && dx <= 42.0 { 0.0 }
+            else if pad { 1.0+magnitude(px-foot.x)+magnitude(py-foot.y) } else { 3.0+dx+magnitude(dy-32.0) }
+        if dist < nearest {
+            nearest = dist
+            chosen = i
+        }
+    }
+    for i in 0..plots(s) {
+        let a = badge_at(f.cam,i)
+        let k = site(s.grid,i)
+        let over = i == chosen
+        if over { f.hot = true }
+        if k == 0 && !over { continue }
+        let l = plot_level(s,i)
+        let ready = l < 4 && s.salvage >= cost(l) && k != 12 && k != 0
+        let color: u32 = if over || ready { 0xffc358 } else if k == 12 { 0x9edaff } else { 0x69f5df }
+        let width: f32 = if k == 0 { 32.0 } else if k == 12 { 84.0 } else { 80.0 }
+        let x = a.x-width*0.5
+        let y = a.y
+        rect(mut f,a.x-1.0,y+13.0,2.0,10.0,color,0.95,0.0)
+        rect(mut f,a.x-3.0,y+21.0,6.0,6.0,color,1.0,3.0)
+        rect(mut f,x,y-14.0,width,28.0,color,1.0,8.0)
+        rect(mut f,x+1.3,y-12.7,width-2.6,25.4,if over { 0x284562 } else { 0x0b1c2c },0.99,7.0)
+        label(mut f,x+16.0,y,site_icon(k),13.0,color,5,1)
+        if k != 0 {
+            let tag = if k == 12 { "${grid_load(s.grid)}/${grid_supply(s.grid)}" } else { "LV $l" }
+            label(mut f,x+width-8.0,y,tag,14.0,if ready { color } else { 0xffffff },4,2)
+        }
+    }
+    if chosen < 25 {
+        let cx = f.cam.width*0.5
+        rect(mut f,cx-425.0,147.0,850.0,38.0,0x071827,0.95,8.0)
+        label(mut f,cx,166.0,site_info(s,chosen),17.0,0xffffff,2,1)
+        if key.clicked == 1 {
+            let k = site(s.grid,chosen)
+            g.plot = chosen
+            g.upgrade_flash = 0.0
+            g.warning = 0.0
+            g.moving = false
+            g.confirm = false
+            if k >= 1 && k <= 3 {
+                g.selected = k-1
+                enter_menu(mut g,.Facility)
+            } else { enter_menu(mut g,.Build) }
+        }
+    }
+}
+
+priv fn restart_strip(mut f: RenderFrame,mut g: GameState,key: InputState) {
+    let cp = g.save.checkpoint
+    let x = f.cam.width*0.5
+    let y = f.cam.height-195.0
+    if cp > 0 {
+        let kind = if cp == 51 { "Expedition stage ${g.save.run.stage+1}" }
+            else if cp == 52 { "Defense wave ${g.save.defense_run.cleared+1}" }
+            else if cp > 25 { "Veteran mission ${cp-25}" } else { "Mission ${mission_number(cp-1)}" }
+        if option_row(mut f,key,x-206.0,y,412.0,"$kind interrupted","RESTART  ›",true,true) {
+            restart_checkpoint(mut g)
+        }
+    } else if g.save.cleared <= 1 {
+        let help = if g.save.cleared == 0 { "Deploy to the first relay   •   Your squad fires automatically" }
+            else { "Click a gold badge to upgrade   •   Hold the Line unlocked" }
+        rect(mut f,x-257.0,y,514.0,39.0,0x071827,0.92,8.0)
+        label(mut f,x,y+19.0,help,17.0,0xffdc91,2,1)
+    } else if g.mission<=g.save.cleared {
+        let m = g.mission
+        rect(mut f,x-218.0,y,436.0,38.0,0x071827,0.93,8.0)
+        label(mut f,x,y+19.0,"Bonus stars    •    ${medal(m,1)}    •    ${medal(m,2)}",16.0,0xffdc91,2,1)
+    }
+}
+
+priv fn star_row(mut f: RenderFrame, x: f32, y: f32, size: f32, rating_value: u64) {
+    for i in 0..3 {
+        let on = i < rating_value
+        label(mut f, x + (i.to_f32() - 1.0) * size * 1.55, y, if on { "star.fill" } else { "star" },
+            size, if on { 0xffc151 } else { 0x849ab2 }, 5, 1)
+    }
+}
+
+priv fn home(mut f: RenderFrame, mut g: GameState, input: InputState) {
+    let w = f.cam.width
+    let h = f.cam.height
+    let cx = w * 0.5
+    rect(mut f, 0.0, 0.0, w, 176.0, 0x031327, 0.93, -1.0)
+    rect(mut f, 0.0, h - 207.0, w, 207.0, 0x041225, 0.98, -2.0)
+    if icon_button(mut f,input,36.0,30.0,"line.3.horizontal") {
+        enter_menu(mut g,.Title)
+        return
+    }
+    label(mut f, 99.0, 53.0, "DAWN", 43.0, 0xffffff, 3, 0)
+    label(mut f, 222.0, 53.0, "RELAY", 43.0, 0xffc151, 3, 0)
+    let s = g.save.clone()
+    if veteran_open(s, g.mission) {
+        rect(mut f, cx - 151.0, 28.0, 302.0, 47.0, 0x061427, 0.91, 12.0)
+        for k in 0..2 {
+            let at = cx - 147.0 + k.to_f32() * 147.0
+            let picked = g.veteran == (k == 1)
+            let over = inside(f, input, at, 32.0, 147.0, 39.0)
+            if over { f.hot = true }
+            let tint: u32 = if k == 0 { 0x63eddf } else { 0xffb758 }
+            if picked || over { rect(mut f, at, 32.0, 147.0, 39.0, tint, if picked { 1.0 } else { 0.21 }, 8.0) }
+            label(mut f, at + 73.5, 51.0, if k == 0 { "CAMPAIGN" } else { "VETERAN" }, 15.0, if picked { 0x0b1932 } else { 0xf4fcff }, 4, 1)
+            if over && !picked && input.clicked == 1 {
+                g.veteran = k == 1
+                g.cue = cue(6)
+            }
+        }
+    } else {
+        label(mut f, cx, 36.0, "RELAYS ONLINE", 13.0, 0xffffff, 4, 1)
+        for i in 0..5 {
+            rect(mut f, cx - 80.0 + i.to_f32() * 33.0, 54.0, 27.0, 6.0,
+                if i + 5 * (g.mission / 5) < s.cleared { 0x5beedf } else { 0x849bad }, 1.0, 2.0)
+        }
+    }
+    let inspect = inside(f,input,w-411.0,30.0,95.0,46.0)
+    if inspect { f.hot = true }
+    rect(mut f,w-411.0,30.0,95.0,46.0,if inspect { 0x315371 } else { 0x102940 },0.95,10.0)
+    label(mut f,w-363.5,53.0,"Inspect",17.0,0x93f4f6,2,1)
+    if inspect && input.clicked == 1 {
+        g.orbit = Orbit {}
+        enter_menu(mut g,.Inspect)
+        return
+    }
+    rect(mut f, w - 306.0, 30.0, 208.0, 46.0, 0x0a1b2b, 0.91, 10.0)
+    label(mut f, w - 282.0, 53.0, "shippingbox.fill", 19.0, 0xffc151, 5, 1)
+    label(mut f, w - 262.0, 53.0, "Salvage", 15.0, 0xd6e6f2, 2, 0)
+    label(mut f, w - 110.0, 53.0, "${s.salvage}", 17.0, 0xffffff, 2, 2)
+    if icon_button(mut f, input, w - 86.0, 30.0, "gearshape.fill") {
+        g.parent = .Colony
+        enter_menu(mut g,.Settings)
+        g.cue = cue(6)
+    }
+    for i in 0..3 {
+        let x = cx - 320.0 + i.to_f32() * 216.0
+        let title = match i { 0 => "Build", 1 => "Loadout", _ => "Expeditions" }
+        let tag = match i {
+            0 => "POWER ${grid_load(s.grid)}/${grid_supply(s.grid)}", 1 => "›",
+            _ => if s.cleared < 3 { "WIN 03" } else if s.run.seed > 0 { "${s.run.stage + 1}/5" } else { "›" },
+        }
+        if option_row(mut f, input, x, 93.0, 208.0, title, tag, false, i < 2 || s.cleared >= 3) {
+            g.screen = match i { 0 => .Build, 1 => .Loadout, _ => .Routes }
+            g.audition = s.kit
+            g.confirm = false
+            g.moving = false
+            g.cue = cue(6)
+            return
+        }
+    }
+    if option_row(mut f,input,cx-539.0,93.0,210.0,"Hold the Line",if s.cleared == 0 { "WIN 01" } else { "›" },false,s.cleared > 0) {
+        prepare_fort(mut g.save)
+        g.dirty = true
+        g.screen = .Fort
+        return
+    }
+    if option_row(mut f,input,cx+329.0,93.0,210.0,"Field guide","›",false,true) {
+        g.screen = .Gallery
+        return
+    }
+    restart_strip(mut f,mut g,input)
+    if g.screen != .Colony { return }
+    colony_sites(mut f,mut g,input)
+    let m = g.mission
+    if input.back == 1 && m > 0 { g.mission -= 1 }
+    if input.forward == 1 && m < 24 && m < s.cleared { g.mission += 1 }
+    if !veteran_open(s,g.mission) { g.veteran = false }
+    let first = 5 * (m / 5)
+    label(mut f, 42.0, h - 121.0, "MISSION  ${mission_number(m)} / 25", 15.0, 0xffcd64, 4, 0)
+    label(mut f, 41.0, h - 79.0, mission_name(m), if w < 1290.0 { 28.0 } else { 34.0 }, 0xffffff, 2, 0)
+    label(mut f, 42.0, h - 39.0, mission_orders(m,false), 16.0, 0xd4e5ed, 1, 0)
+    let scale: f32 = if w < 1290.0 { 53.0 } else { 66.0 }
+    label(mut f, cx, h - 125.0, "${m / 5 + 1}   /   ${chapter(m)}", 17.0, 0xf3f8ff, 2, 1)
+    if first > 0 && icon_button(mut f, input, cx - scale * 2.0 - 76.0, h - 89.0, "chevron.left") {
+        g.mission = first - 5
+        g.cue = cue(6)
+    }
+    if first < 20 && icon_button(mut f, input, cx + scale * 2.0 + 30.0, h - 89.0, "chevron.right") {
+        g.mission = first + 5
+        if !veteran_open(s, g.mission) { g.veteran = false }
+        g.cue = cue(6)
+    }
+    for i in first..(first + 5) {
+        let x = cx + ((i - first).to_f32() - 2.0) * scale
+        let y = h - 66.0
+        let picked = i == m
+        let complete = stars(s, i, g.veteran) > 0
+        let open = i <= s.cleared
+        let hover = open && inside(f, input, x - 25.0, y - 25.0, 50.0, 50.0)
+        if hover { f.hot = true }
+        let color: u32 = if picked { 0xffc151 } else if open { 0x5de2dc } else { 0x8495a6 }
+        if i < first + 4 { rect(mut f, x + 21.0, y - 1.0, scale - 42.0, 2.0, color, 0.72, 0.0) }
+        rect(mut f, x - 23.0, y - 23.0, 46.0, 46.0, color, 0.95, 23.0)
+        if !picked { rect(mut f, x - 21.5, y - 21.5, 43.0, 43.0, if hover { 0x24597c } else { 0x122437 }, 1.0, 22.0) }
+        if picked { label(mut f, x, y, mission_number(i), 18.0, 0x102237, 2, 1) }
+        else { label(mut f, x, y, if open { if complete { "checkmark" } else { "flag.fill" } } else { "lock.fill" }, 16.0, color, 5, 1) }
+        if i < s.cleared { star_row(mut f, x, y + 38.0, 10.0, stars(s, i, g.veteran)) }
+        if hover && input.clicked == 1 {
+            g.mission = i
+            g.cue = cue(6)
+        }
+    }
+    if m > s.cleared {
+        label(mut f, w - 42.0, h - 72.0, "Clear mission ${mission_number(m - 1)} to unlock", 18.0, 0xffcb66, 2, 2)
+        return
+    }
+    if g.veteran { label(mut f, w - 43.0, h - 130.0, "Faster waves  •  +100 salvage", 15.0, 0xffcf78, 2, 2) }
+    let active = inside(f, input, w - 291.0, h - 106.0, 250.0, 75.0)
+    if active { f.hot = true }
+    rect(mut f, w - 291.0, h - 101.0, 250.0, 72.0, 0xb25a1f, 1.0, 11.0)
+    rect(mut f, w - 291.0, h - 106.0, 250.0, 72.0, if active { 0xffda78 } else { 0xffb738 }, 1.0, 11.0)
+    label(mut f, w - 250.0, h - 71.0, if stars(s, m, g.veteran) > 0 { "REPLAY" } else { "DEPLOY" }, 33.0, 0x122337, 3, 0)
+    label(mut f, w - 86.0, h - 70.0, "chevron.right.2", 24.0, 0x152338, 5, 1)
+    if ((active && input.clicked == 1) || input.enter == 1) && g.mission == m && g.screen == .Colony { deploy(mut g) }
+}
+
+priv fn facility_details(s: SaveData, i: u64) -> str {
+    let l = level(s, i)
+    match i {
+        0 => "${4 + 2 * l + support(s.grid, 6)} crew at launch",
+        1 => "${8 + 2 * l + support(s.grid, 5)} base weapon power",
+        _ => "${l - 1 + support(s.grid, 8) + (if s.kit.shield == 7 { 3 } else { 0 })} shields at launch",
+    }
+}
+
+priv fn modal(mut f: RenderFrame, mut g: GameState, input: InputState) {
+    let cx = f.cam.width * 0.5
+    let cy = f.cam.height * 0.5
+    let left = cx - 250.0
+    rect(mut f, 0.0, 0.0, f.cam.width, f.cam.height, 0x041425, 0.68, 0.0)
+    rect(mut f, cx - 284.0, cy - 192.0, 568.0, 384.0, 0x4a6578, 1.0, 19.0)
+    rect(mut f, cx - 283.0, cy - 191.0, 566.0, 382.0, 0x0e2135, 1.0, 18.0)
+    let footer = cy + 91.0
+    let back = g.screen == .Facility || g.screen == .Settings
+    if back && icon_button(mut f, input, cx + 212.0, cy - 165.0, "xmark") {
+        enter_menu(mut g,if g.screen == .Settings { g.parent } else { .Colony })
+        return
+    }
+    if g.screen == .Facility {
+        let i = g.selected
+        let l = level(g.save, i)
+        let color = bonus_color(if i == 0 { .Troops } else if i == 1 { .Power } else { .Shield })
+        for k in 0..4 {
+            rect(mut f, left + k.to_f32() * 123.0, cy - 62.0, 116.0, 5.0, if k < l { color } else { 0x29405b }, 1.0, 2.5)
+        }
+        label(mut f, left, cy - 144.0, "FACILITY   /   LEVEL $l OF 4", 14.0, 0x6befe6, 4, 0)
+        label(mut f, left, cy - 93.0, facility(i), 38.0, 0xffffff, 2, 0)
+        if g.upgrade_flash > 0.0 {
+            let start_x = left + (l - 1).to_f32() * 123.0
+            rect(mut f, start_x, cy - 67.0, 116.0, 15.0, color, g.upgrade_flash * 0.51, 7.0)
+            label(mut f, cx + 242.0, cy - 31.0, "UPGRADED", 15.0, color, 4, 2)
+        }
+        label(mut f, left, cy - 31.0, facility_details(g.save, i), 22.0, 0xffffff, 2, 0)
+        let detail = match i {
+            0 => if l < 4 { "+2 crew and a new specialist class" } else { "All specialist classes available" },
+            1 => if l < 4 { "+2 power, faster fire and new weapons" } else { "All 14 weapons available" },
+            _ => if l < 4 { "+1 shield, a new shield type and 0.5 s more stun" } else { "All shield types available  •  3.5 s stun" },
+        }
+        label(mut f, left, cy + 7.0, detail, 17.0, 0xb7d0df, 1, 0)
+        label(mut f, left, cy + 54.0, "Available salvage    ${g.save.salvage}", 17.0, 0xffc151, 2, 0)
+        let action = if l == 4 { "Fully upgraded" } else { "Upgrade    ·    ${cost(l)} salvage" }
+        if button(mut f, input, left, footer, 500.0, action, true, l < 4 && g.save.salvage >= cost(l)) {
+            g.dirty = upgrade(mut g.save, i)
+            g.upgrade_flash = 1.0
+            let l_next = l + 1
+            g.cue = match i {
+                0 => pickup_cue(.Troops, 4 + 2 * l_next),
+                1 => pickup_cue(.Power, 8 + 2 * l_next),
+                _ => pickup_cue(.Shield, l_next - 1),
+            }
+        }
+    } else if g.screen == .Settings {
+        label(mut f, left, cy - 131.0, "Settings", 34.0, 0xffffff, 2, 0)
+        menu_keys(mut g,input,6)
+        for i in 0..5 {
+            let y = cy - 81.0 + 49.0 * i.to_f32()
+            if g.focus == i { rect(mut f,left-10.0,y-22.0,505.0,44.0,0x1c3850,1.0,7.0) }
+            let old = match i { 0 => g.save.music, 1 => g.save.effects, 2 => g.save.shake, 3 => g.save.detail, _ => g.library.cursor }
+            let v = old
+            label(mut f, left, y, match i { 0 => "Music", 1 => "Sound effects", 2 => "Screen shake", 3 => "Particles", _ => "Cursor size" }, 19.0, 0xffffff, 2, 0)
+            label(mut f, cx + 123.0, y, if i==4 { if v==0 { "AUTO" } else { "${100+25*v}%" } } else { "${v * 10}%" }, 18.0, 0x6befe6, 4, 1)
+            if (icon_button(mut f, input, cx - 4.0, y - 23.0, "minus") || (g.focus == i && input.back == 1)) && v > 0 { v -= 1 }
+            if (icon_button(mut f, input, cx + 201.0, y - 23.0, "plus") || (g.focus == i && input.forward == 1)) && v < (if i==4 { 2u64 } else { 10u64 }) { v += 1 }
+            if v != old {
+                match i { 0 => g.save.music = v, 1 => g.save.effects = v, 2 => g.save.shake = v, 3 => g.save.detail = v, _ => g.library.cursor = v, }
+                g.library.request = .Preferences
+                g.cue = cue(6)
+            }
+        }
+        if option_row(mut f,input,left,cy+136.0,500.0,"Reduced flashes",if g.save.quiet { "ON" } else { "OFF" },g.focus == 5,true) || (g.focus == 5 && input.enter == 1) {
+            g.save.quiet = !g.save.quiet
+            g.library.request = .Preferences
+        }
+    } else {
+        let won = g.battle.phase == .Won
+        let journey = g.battle.expedition
+        let title = if g.battle.hold { if !won { "Defense lost" } else if g.battle.wave == 8 { "Line secured" } else { "Wave clear" } } else if journey {
+            if won { if g.battle.stage == 4 { "Extracted" } else { "Stage clear" } } else { "Expedition lost" }
+        } else if won {
+            if g.mission == 24 { "Frontier secured" } else if g.mission % 5 == 4 { "Chapter clear" } else { "Relay online" }
+        } else if g.battle.crew == 0 { "Squad lost" } else { "Objective failed" }
+        if g.first_clear || (won && g.battle.hold && g.battle.wave == 8) {
+            let unlock = if g.battle.hold { "Line secured   /   Keep playing for endless waves" }
+                else if g.chapter_clear { "Chapter ${g.mission/5+1} complete   /   Veteran unlocked for this chapter" }
+                else { match g.mission {
+                    0 => "Hold the Line unlocked   •   Upgrade a gold badge in your colony",
+                    2 => "Expeditions unlocked   •   Five new colony plots",
+                    7 => "Southern district open   •   All 25 plots available",
+                    _ => "",
+                } }
+            if !unlock.is_empty() {
+                rect(mut f,cx-284.0,cy-258.0,568.0,49.0,0x123341,1.0,10.0)
+                label(mut f,cx,cy-234.0,unlock,17.0,0x89f4dc,2,1)
+            }
+        }
+        let mode = if g.battle.hold { "WAVE ${g.battle.wave}" } else if journey { "STAGE ${g.battle.stage+1} OF 5" }
+            else if g.battle.veteran { "VETERAN ${mission_number(g.mission)}" } else { "MISSION ${mission_number(g.mission)}" }
+        label(mut f, left, cy - 141.0, "$mode   /   ${mission_name(g.mission)}", 15.0, 0x67ebff, 4, 0)
+        label(mut f, left, cy - 83.0, title, 36.0, 0xffffff, 2, 0)
+        let b = g.battle
+        breach_report(mut f,b,cy)
+        if won && !journey && !b.hold {
+            let elapsed = g.report_time
+            for k in 0..3 {
+                let t = bounded((elapsed - k.to_f32() * 0.134) * 4.0, 0.0, 1.0)
+                let on = k < rating(b) && t > 0.0
+                let at = cx + 137.0 + k.to_f32() * 45.0
+                let jump = if on { std.f32.sin(t * 3.141593) * 9.0 } else { 0.0 }
+                label(mut f, at, cy - 84.0 - jump, if on { "star.fill" } else { "star" }, 29.0,
+                    if on { 0xffc151 } else { 0x849ab2 }, 5, 1)
+            }
+        }
+        label(mut f, left, cy - 23.0, "${b.kills} kills    •    ${b.escaped} escaped    •    Best streak ${b.best}", 19.0, 0xe3f3ff, 2, 0)
+        if b.hold {
+            let status = if won { "Bank or continue • ${g.save.defense_run.pot} salvage at risk" } else if b.integrity == 0 { "Relay breached • unbanked salvage lost" } else { "Squad lost • unbanked salvage lost" }
+            label(mut f,left,cy+22.0,status,18.0,0xffcb66,2,0)
+        } else if journey {
+            let status = if !won { if b.integrity == 0 { "Line breached • unbanked salvage lost" } else if b.crew == 0 { "Squad lost • unbanked salvage lost" } else { "Objective missed • unbanked salvage lost" } }
+                else if b.stage == 4 { "All five stages banked  •  Tier ${g.save.tier}" }
+                else { "${g.save.run.pot} salvage at risk  •  Choose a route or extract" }
+            label(mut f, left, cy + 22.0, status, 18.0, 0xffcb66, 2, 0)
+        } else if won {
+            label(mut f, left, cy + 12.0, "+${reward(b)} salvage    •    ${b.cargo} from gates    •    ${b.bounty} from streaks", 17.0, 0xffcb66, 2, 0)
+            for k in 0..3 {
+                let achieved = goal(b, k)
+                let text = medal(b.mission, k)
+                let at = left + k.to_f32() * 173.0
+                let color: u32 = if achieved { 0x7fe4d3 } else { 0x95a8be }
+                label(mut f, at + 9.0, cy + 52.0, if achieved { "checkmark.circle.fill" } else { "circle" }, 15.0, color, 5, 1)
+                label(mut f, at + 25.0, cy + 52.0, text, 16.0, color, 1, 0)
+            }
+        } else {
+            let reason = if b.crew == 0 { "Collect crew and shields to survive more hits." }
+                else if b.active_ticks < 15 { "Steer with A/D or move the pointer to complete the mission." }
+                else if b.mission == 16 && b.rescued < 2 { "Steer into two green rescue beacons." }
+                else if objective(b.mission) == .Sabotage && b.destroyed < core_goal(b) { "Destroy four marked targets before extraction." }
+                else if b.integrity == 0 { "Intercept enemies before they breach the line." }
+                else { "Collect crew and shields to survive more hits." }
+            label(mut f, left, cy + 18.0, reason, 18.0, 0xffcb66, 1, 0)
+            label(mut f, left, cy + 51.0, "Use a charged pulse to stop a wave before it reaches you.", 16.0, 0xb2d6df, 1, 0)
+        }
+        if button(mut f, input, left, footer, 210.0, "Colony", false, true) {
+            g.screen = .Colony
+            g.mission = std.num.min(g.save.cleared, 24)
+            if !veteran_open(g.save, g.mission) { g.veteran = false }
+            g.cue = cue(6)
+            g.fade = 1.0
+        }
+        let action = if g.battle.hold { "Fortifications" } else if journey { "Expeditions" } else if won && g.mission < 24 { "Next mission" } else if won { "Replay" } else { "Retry" }
+        if button(mut f, input, left + 226.0, footer, 274.0, action, true, true) || input.enter == 1 {
+            if b.hold {
+                prepare_fort(mut g.save)
+                g.screen = .Fort
+                g.dirty = true
+                g.mission = std.num.min(g.save.cleared,24)
+            }
+            else if journey {
+                g.screen = .Routes
+                g.mission = std.num.min(g.save.cleared, 24)
+            } else {
+                if won && g.mission < 24 { g.mission += 1 }
+                if !veteran_open(g.save, g.mission) { g.veteran = false }
+                deploy(mut g)
+            }
+        }
+    }
+}
+
+priv fn draw(mut f: RenderFrame, mut g: GameState, raw: InputState) {
+    let input = if g.consumed_skip { InputState { aspect:raw.aspect } } else { raw }
+    g.consumed_skip = false
+    f.hot = false
+    if g.screen == .Flight {
+        f.detail = g.save.detail.to_f32() * 0.1
+        f.pressure = frame_pressure(f.pressure, input.elapsed)
+    } else if g.screen == .Colony {
+        f.pressure = 0.0
+    }
+    if g.screen == .Flight || paused_view(g) || g.screen == .Report || g.screen == .Arrival {
+        f.quiet = g.save.quiet
+        battlefield(mut f, g.battle, g.remainder)
+        if g.save.quiet {
+            f.cam.shimmer = 0.0
+            for e in mut f.effects {
+                if e.kind == 0 || e.kind == 7 || e.kind == 6 { e.glow *= 0.39 }
+            }
+        }
+    } else {
+        f.overview = g.screen != .Inspect
+        f.assembly = if g.screen == .Build || g.screen == .Facility { g.plot } else { 25 }
+        f.rise = g.upgrade_flash
+        if g.screen != .Gallery && g.screen != .Loadout { colony(mut f, g.save) }
+        if g.screen == .Build && !g.moving && g.plot < plots(g.save) && site(g.save.grid,g.plot) == 0 {
+            let v = plot_pos(g.plot)
+            let index = f.objects.len()
+            let start = f.effects.len()
+            outpost(mut f,v.x,v.z,g.blueprint,1)
+            f.effects.truncate(start)
+            let sample = g.save.clone()
+            sample.salvage = 10000
+            let ok = construct(mut sample,g.plot,.Build,g.blueprint)
+            let tint: u32 = if ok { 0x36dcd3 } else { 0xf88358 }
+            for j in index..f.objects.len() {
+                f.objects[j].color = tint
+                f.objects[j].glow = 0.15+0.13*std.f32.sin(g.time*4.0)
+            }
+            ring(mut f,v.x,0.73+wrap_span(g.time,1.0)*3.9,v.z,8.31,0.11,tint)
+        }
+        if g.screen == .Build && g.upgrade_flash > 0.0 {
+            let v = plot_pos(g.plot)
+            ring(mut f, v.x, 0.35 + (1.0 - g.upgrade_flash) * 5.1, v.z, 8.9, 0.16, 0x69ffde)
+        }
+    }
+    match g.screen {
+        .Title => main_menu(mut f,mut g,input),
+        .Slots => slot_menu(mut f,mut g,input),
+        .Replace | .ConfirmLeave => confirm_menu(mut f,mut g,input),
+        .Guide | .Credits => handbook(mut f,mut g,input),
+        .Pause => pause_menu(mut f,mut g,input),
+        .Ending | .Intro => transmission(mut f,mut g,input),
+        .Summary => results(mut f,mut g,input),
+        .Inspect => inspect_view(mut f,mut g,input),
+        .Colony => home(mut f, mut g, input),
+        .Build => build_view(mut f, mut g, input),
+        .Fort => fort_view(mut f,mut g,input),
+        .Gallery => gallery(mut f,mut g,input),
+        .Loadout => loadout(mut f, mut g, input),
+        .Routes => routes(mut f, mut g, input),
+        .Arrival => {
+            f.hot = inside(f,input,f.cam.width-141.0,f.cam.height-66.0,141.0,66.0)
+            arrival_titles(mut f,g.battle)
+        },
+        .Flight => combat_hud(mut f, mut g, input),
+        _ => modal(mut f, mut g, input),
+    }
+    if g.failed_save {
+        rect(mut f,f.cam.width*0.5-229.0,3.0,458.0,32.0,0x812734,1.0,6.0)
+        label(mut f,f.cam.width*0.5,19.0,"Save failed. Check disk space and try again.",17.0,0xffffff,2,1)
+    } else if g.screen == .Colony && g.library.saved > 0.0 && g.library.active > 0 {
+        let id = g.library.active
+        let msg = if g.library.slots[id-1].recovered { "Backup restored" } else { "Saved" }
+        label(mut f,f.cam.width-46.0,15.0,"$msg   /   Slot $id",14.0,0x9ef6ea,2,2)
+    }
+    if g.fade > 0.0 { rect(mut f, 0.0, 0.0, f.cam.width, f.cam.height, 0x061423, g.fade, 0.0) }
+}

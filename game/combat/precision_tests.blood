@@ -1,0 +1,148 @@
+namespace relay
+
+test "an outside hit removes the actual specialist and their ability until replaced" {
+    let b = start(2,SaveData { kit:Kit { first:6,second:4,third:5 } })
+    assert active_bots(b)==2
+    let left = station(0.0,6,0)
+    let h = sweep_squad(b,left.x,0.75,left.z+0.6,0.0,2.0,0.1,0.1)
+    assert h.time<1.0 && h.victim==0
+    resolve_contact(mut b,h)
+    assert b.crew==5 && active_bots(b)==0 && b.gunners[0].identity==2
+    assert b.gunners[0].job==4 && b.kit.first==6
+    collect(mut b,.Troops)
+    assert active_bots(b)==0
+    b.tick = 840
+    waves(mut b)
+    assert b.left == .Specialist && b.right == .Shield
+    b.crew = 24
+    collect(mut b,.Specialist)
+    assert b.crew==24 && active_bots(b)==2 && b.receipt.restored && b.receipt.job==6
+    assert b.missing.is_empty()
+}
+
+test "loss queue preserves order across multiple casualties and normal recruits" {
+    let b = start(3,SaveData { kit:Kit { first:4,second:5,third:9 } })
+    casualty(mut b,1)
+    casualty(mut b,0)
+    b.tick = 1440
+    field_support(mut b)
+    assert b.crew==4 && b.gunners[0].job==9
+    collect(mut b,.Specialist)
+    assert b.receipt.job==5 && b.missing[0]==4
+    collect(mut b,.Specialist)
+    assert b.receipt.job==4 && b.missing.is_empty()
+}
+
+test "swept bolts hit the back row and pass between soldiers without tunnelling" {
+    let b = start(0,SaveData {})
+    let back = station(b.x,b.crew,4)
+    assert sweep_squad(b,back.x,0.7,back.z+1.0,0.0,1.48,0.1,0.1).victim==4
+    assert sweep_squad(b,0.5,0.7,6.0,0.0,8.0,0.1,0.1).time>1.0
+    assert sweep_squad(b,1.0,0.7,6.0,0.0,8.0,0.1,0.1).victim==2
+    assert sweep_squad(b,0.0,3.0,6.0,0.0,8.0,0.1,0.1).time>1.0
+    b.prev_x = -0.21
+    assert sweep_squad(b,1.32,0.7,back.z,0.21,0.0,0.1,0.1).time<=1.0
+}
+
+test "all shield variants block at their visible perimeter and leave a dodge gap" {
+    for k in 0..8 {
+        let b = start(19,SaveData { lab:3,kit:Kit { shield:k } })
+        b.crew = 24
+        let dome = shield_shape(b)
+        let hit = sweep_squad(b,dome.w*0.5,0.12,2.86,0.0,0.0,0.05,0.05)
+        assert hit.time==0.0
+        assert sweep_squad(b,dome.w*0.5+0.15,0.12,2.86,0.0,0.0,0.05,0.05).time>1.0
+        for j in 0..5 {
+            let e = Enemy { kind:.Cathedral,x:0.0,z:-12.0,age:84+j*224,plates:0,hp:100 }
+            b.hazards.clear()
+            boss_attack(mut b,e)
+            assert !b.hazards.is_empty()
+            for h in b.hazards {
+                assert magnitude(h.x-formation_x(tower_x(j),24))>dome.w*0.5+shot_radius(h)
+            }
+        }
+        resolve_contact(mut b,hit)
+        resolve_contact(mut b,hit)
+        assert b.crew==24 && b.hits==1
+    }
+}
+
+test "gate receipts are immutable and show caps and actual added duration" {
+    let b = start(0,SaveData {})
+    b.crew = 23
+    collect(mut b,.Troops)
+    assert reward_text(b).contains("+1") && b.receipt.after==24
+    collect(mut b,.Troops)
+    assert reward_text(b).contains("MAX") && b.cargo==0
+    b.haste = 480
+    collect(mut b,.Rapid)
+    b.haste = 0
+    assert reward_text(b).contains("+5s") && reward_text(b).contains("13s")
+    for kind in [Bonus.Power,.Shield,.Cargo,.Explosive,.Pierce,.Overdrive] {
+        collect(mut b,kind)
+        assert b.receipt.after>b.receipt.before && reward_text(b).contains("+")
+    }
+}
+
+test "a queen arrives continuously and cannot be targeted through the entrance haze" {
+    let b = start(14,SaveData {})
+    b.tick = length_ticks(b)
+    waves(mut b)
+    assert concealed(b.foes[0])
+    for j in 0..108 {
+        let z = b.foes[0].z
+        advance_enemies(mut b)
+        assert magnitude(b.foes[0].z-z)<0.57
+    }
+    assert !concealed(b.foes[0]) && b.foes[0].z > -14.0
+}
+
+test "destroying a shooter interrupts charge but not a launched projectile" {
+    let b = start(3,SaveData {})
+    let enemy = Enemy { kind:.Spitter,id:1,x:-3.0,z:-8.0,hp:50 }
+    enemy_shot(mut b,enemy,1.0,0.82,45)
+    advance_hazards(mut b)
+    assert b.hazards.is_empty()
+    enemy_shot(mut b,enemy,1.0,0.82,0)
+    let shot = b.hazards[0]
+    assert bolt(shot,shot.z).x==enemy.x && bolt(shot,2.78).x==1.0
+    for i in 0..54 { advance_hazards(mut b) }
+    assert b.hits==1 && b.crew==5 && b.hazards.is_empty()
+}
+
+test "taking a gate and a hit together keeps both event snapshots" {
+    let b = start(0,SaveData {})
+    b.x = 1.0
+    b.gate_z = 2.92
+    b.right = .Shield
+    b.hazards.push(Hazard { kind:.Obstacle,x:1.0,z:1.7,anchor:1.7,width:1.35 })
+    step(mut b,1.0,false)
+    assert b.shields==2 && b.receipt.after==3 && b.hits==1
+    assert b.crew==6 && b.extra & cue(34) != 0 && b.sound & cue(24) != 0
+}
+
+test "a lost role never changes the visible gate and shield choice survives on either side" {
+    let b = start(0,SaveData { kit:Kit { first:4 } })
+    b.tick = 120
+    waves(mut b)
+    let left = b.left
+    let right = b.right
+    casualty(mut b,0)
+    assert b.left==left && b.right==right
+    b.tick = 840
+    waves(mut b)
+    assert b.left==.Specialist && b.right==.Shield
+    b.tick = 3000
+    waves(mut b)
+    assert b.left==.Shield && b.right==.Specialist
+}
+
+test "flak intercepts the projectile at its current position" {
+    let b = start(2,SaveData {})
+    let e = Enemy { kind:.Spitter,x:-5.0,z:-7.0,hp:10,id:1 }
+    enemy_shot(mut b,e,5.0,0.8,0)
+    flak(mut b,5.0)
+    assert b.hazards.len()==1
+    flak(mut b,-5.0)
+    assert b.hazards.is_empty() && b.bursts[0].x<0.0
+}

@@ -1,0 +1,405 @@
+namespace relay
+
+priv fn road(mut f: RenderFrame, m: u64, scroll: f32) {
+    let tile: u32 = match m {
+        1 => 0x556477, 2 => 0x745052, 3 => 0x35476c, 4 => 0x262c40, 6 | 12 => 0x384752, 7 | 10 => 0x665447, 9 => 0x4c3d39,
+        11 => 0x778c95, 15 => 0x40222b, 8 | 13 | 14 => 0x384546, _ => 0x482d50,
+    }
+    let edge: u32 = match m {
+        1 => 0xffb24b, 2 => 0xff8b27, 3 => 0x2df1fe, 4 => 0xf8423a, 6 | 12 => 0x6fc8df, 7 | 10 => 0xff922f, 9 | 15 => 0xff501a,
+        11 => 0x94eaff, 8 | 14 => 0xffd475, 13 => 0x70f0ae, _ => 0xef44ff,
+    }
+    box(mut f, 0.0, -0.33, -51.0, 15.5, 0.62, 134.0, 0x242d40)
+    let passed = std.f32.floor(scroll / 4.0)
+    let offset = scroll - passed * 4.0
+    for i in 0..32 {
+        // When the offset wraps, this slab moves to slot i - 1. Its ID stays fixed.
+        let slab = i + passed.to_u64()
+        let z = 11.0 - i.to_f32() * 4.0 + offset
+        for j in 0..3 {
+            let x = j.to_f32() * 5.0 - 5.0
+            shape(mut f, 10, x, DECK_Y-0.16, z, 4.96, 0.32, 3.95, tile, 0.0, 0.0, 0.0, 0.0)
+            box(mut f, x - 1.93, 0.01, z - 1.59, 0.38, 0.02, 0.12, 0xa6afb7)
+        }
+        for side in [-1.0f32, 1.0f32] {
+            box(mut f, side * 7.55, 0.21, z, 0.57, 0.45, 3.88, 0x243048)
+            lamp(mut f, side * 7.53, 0.46, z, 0.21, 0.04, 2.62, edge)
+            box(mut f, side * 6.98, 0.025, z, 0.09, 0.04, 4.0, 0xe2bb85)
+            box(mut f, side * 2.5, 0.02, z, 0.08, 0.03, 1.73, 0xa8aab2)
+            if slab % 3 == 0 {
+                box(mut f, side * 7.78, 0.8, z, 0.48, 1.9, 0.48, 0x4a5361)
+                lamp(mut f, side * 7.78, 1.8, z, 0.5, 0.33, 0.5, edge)
+                box(mut f, side * 7.78, 2.01, z, 0.56, 0.11, 0.56, 0x151f30)
+                box(mut f, side * 7.78, 0.63, z, 0.61, 0.95, 0.61, 0x1b2435)
+                flare(mut f, side * 7.78, 1.82, z + 0.34, 2.19, edge, 0.71)
+                for k in 0..3 {
+                    let dz = z + k.to_f32() * 0.38
+                    shape(mut f, 0, side * 6.61, 0.034, dz, 0.39, 0.027, 0.12, edge, -side * 0.48, 0.0, 0.0, 0.37)
+                }
+            }
+        }
+    }
+}
+
+priv fn gate(mut f: RenderFrame, b: Simulation, z: f32) {
+    if b.gate_z >= 3.0 { return }
+    if !gate_choice(b.x) {
+        for i in 0..3 {
+            lamp(mut f, 0.0, 0.064, z - 0.43 + i.to_f32() * 0.43, 0.77, 0.036, 0.188, 0xff5238)
+        }
+    }
+    for side in [-1.0f32, 1.0f32] {
+        let active = gate_choice(b.x) && (b.x < 0.0) == (side < 0.0)
+        let kind = if side < 0.0 { b.left } else { b.right }
+        let tint = bonus_color(kind)
+        let x = side * 3.83
+        for offset in [0.55f32, 7.1f32] {
+            box(mut f, offset * side, 1.43, z, 0.26, 2.86, 0.39, 0x182632)
+            lamp(mut f, offset * side, 1.54, z + 0.21, 0.12, 2.68, 0.08, tint)
+        }
+        lamp(mut f, x, 0.08, z, 6.42, 0.06, 0.48, tint)
+        effect(mut f, 5, x, 1.45, z, 6.31, 2.76, 0.0, tint, if active { 0.74 } else { 0.28 }, 0.0)
+        if active {
+            effect(mut f, 0, x, 0.18, z, 9.36, 1.67, 0.0, tint, 0.65, 0.0)
+        }
+        let p = project(f.cam, x, 2.98, z)
+        let w = bounded(188.0 + z * 2.36, if kind == .Specialist { 144.0 } else { 110.0 }, 188.0)
+        if active {
+            rect(mut f, p.x - w * 0.5 - 3.0, p.y - 22.0, w + 6.0, 44.0, 0xffffff, 1.0, 7.0)
+        }
+        rect(mut f, p.x - w * 0.5, p.y - 19.0, w, 38.0, tint, 0.98, 5.0)
+        let name = if kind == .Specialist && !b.missing.is_empty() { role_name(b.missing[0]) }
+            else if kind == .Troops && b.crew>=24 { "CREW MAX" }
+            else if kind == .Troops && b.crew>21 { "+${24-b.crew} CREW" } else { bonus_title(kind) }
+        label(mut f, p.x, p.y, name, if w < 147.0 { 14.0 } else { 18.0 }, 0x102032, 2, 1)
+    }
+}
+
+priv fn arrival(mut f: RenderFrame,e: Enemy,frozen: bool,enraged: bool,lag: f32) {
+    let visibility_now = visibility(e)
+    let hidden = concealed(e)
+    let start = f.objects.len()
+    let fx = f.effects.len()
+    let lift = if e.kind == .Wasp || e.kind == .Queen { 2.2*(1.0-visibility_now) } else { 0.0 }
+    if visibility_now>0.0 { alien(mut f,e,frozen,enraged,lag) }
+    if visibility_now<1.0 {
+        let mask = ((1.0-visibility_now)*31.0).to_u32()<<27u32
+        for i in start..f.objects.len() {
+            f.objects[i].color = (f.objects[i].color & 0xffffffu32) | mask
+            f.objects[i].y += lift
+        }
+        for j in fx..f.effects.len() {
+            f.effects[j].glow *= visibility_now
+            if f.effects[j].kind != 3 { f.effects[j].y += lift }
+        }
+        if e.kind == .Phantom {
+            effect(mut f,1,e.x,0.86,e.z,1.84,2.1,0.0,0x876bbe,0.31*(1.0-visibility_now),e.age.to_f32()*0.03)
+        } else if e.kind == .Digger || e.kind == .Leviathan {
+            let span: f32 = if e.kind == .Digger { 2.1 } else { 6.5 }
+            effect(mut f,1,e.x,0.36,e.z,span,span*0.53,0.0,0x876c53,0.6*(1.0-visibility_now),e.age.to_f32()*0.05)
+            if hidden { effect(mut f,4,e.x,0.05,e.z,span,0.0,span,0xff8124,0.69,0.0) }
+        }
+    }
+}
+
+priv fn danger(mut f: RenderFrame,h: Hazard,t: f32) {
+    let p = bolt(h,h.z)
+    let r = shot_radius(h)
+    if h.warning>0 {
+        let charge = 1.0-std.num.min(60,h.warning).to_f32()/60.0
+        flare(mut f,p.x,p.y,h.z,0.65+charge,0xff4b1a,0.9)
+        if !h.arc {
+            for d in [-1.0f32,1.0f32] {
+                link(mut f,p.x+d*r,0.075,h.z,h.x+d*r,0.075,2.78,0.037,0xff4131,0.89)
+            }
+        }
+        effect(mut f,3,h.x,0.064,2.78,2.12*r,0.0,2.12*r,0xff4123,0.64,0.0)
+        ring(mut f,h.x,0.092,2.78,2.0*r+0.81*(1.0-charge),0.088,0xff4133)
+        return
+    }
+    let d = if h.arc { 0.58 } else { 2.0*r }
+    shape(mut f,9,p.x,p.y,h.z,d,d,d,0xffab42,0.0,0.0,0.0,1.0)
+    flare(mut f,p.x,p.y,h.z,d*2.4,0xff4321,0.97)
+    for i in 0..7 {
+        let dt = i.to_f32()*0.31
+        let q = bolt(h,h.z-dt)
+        flare(mut f,q.x+0.056*std.f32.sin(dt*4.0+t*12.0),q.y,h.z-dt,d*(1.55-dt*0.56),0xff3a13,0.78)
+    }
+    if h.arc { ring(mut f,h.x,0.092,2.78,2.0*r,0.093,0xff4133) }
+}
+
+priv fn battlefield(mut f: RenderFrame, b: Simulation, blend: f32) {
+    let t = f.cam.time
+    f.blend = blend
+    let scroll = b.last_road+(b.road-b.last_road)*blend
+    let x = squad_position(b, blend)
+    let lag = 1.0 - blend
+    environment(mut f, b.mission + 1, scroll)
+    road(mut f, b.mission + 1, scroll)
+    if b.hold || objective(b.mission) == .Siege { perimeter(mut f, b) }
+    destination_scene(mut f,b,scroll)
+    if objective(b.mission) == .Escort { convoy(mut f, t,b) }
+    battlefield_support(mut f,b,x,t)
+    for hazard in b.hazards {
+        let h = hazard
+        h.z -= lag * h.dz
+        if h.kind != .Shot {
+            if h.kind == .Obstacle { h.z = h.anchor+scroll }
+            debris(mut f,h,if b.freeze > 0 { 0.0 } else { lag })
+        } else { danger(mut f,h,t) }
+    }
+    if b.finale > 0 {
+        collapse_boss(mut f,b,std.num.max(0.0,(105-b.finale).to_f32()-lag))
+    }
+    if b.finale > 0 && b.finale <= 84 {
+        let a = (84 - b.finale).to_f32() / 84.0
+        for n in 0..19 {
+            let angle = n.to_f32() * 2.4
+            let r = (0.53 + (n % 6).to_f32() * 0.44) * (1.0 + a * 2.15)
+            let h = if b.mission == 14 { 4.58 } else { 2.52 }
+            let y = std.num.max(0.2, h + std.f32.sin(angle) + 4.0 * a - 14.0 * a * a)
+            let x_part = b.fallen.x + r * std.f32.cos(angle)
+            let z_part = b.fallen.z + r * std.f32.sin(angle) + 4.0 * a
+            let size = 1.97 * (1.0 - a)
+            shape(mut f, 53, x_part, y, z_part, size, size * 0.61, size * 1.29, 0x483332, angle, angle + a * 5.51, a * 7.9, 0.0)
+            if n % 3 == 0 { effect(mut f, 1, x_part, y + a * 2.7, z_part, 3.4, 3.8, 0.0, 0x383038, 0.92 - a, angle + a) }
+        }
+    }
+    incoming(mut f,b,lag)
+    for e in b.foes { arrival(mut f, e, b.freeze > 0, b.boss_hp <= boss_health(b) / 2, lag) }
+    for e in b.foes {
+        if boss_unit(e.kind) && e.age % 240 > 159 && !concealed(e) {
+            effect(mut f, 4, e.x, 0.18, e.z, 7.3, 0.0, 6.64, 0xffcb5e, 0.82, 0.0)
+            flare(mut f, e.x, height_of(e), e.z + 2.6, 3.6, 0xffce51, 0.99)
+        }
+    }
+    if b.breach_fx>0 {
+        let phase = (36-b.breach_fx).to_f32()/36.0
+        for lane in 0..5 {
+            if b.lanes_hit & cue(lane) == 0 { continue }
+            let x = tower_x(lane)
+            for i in 0..6 {
+                let z = 0.4+i.to_f32()*1.13
+                let alpha = bounded(1.0-magnitude(phase*8.0-i.to_f32())*0.31,0.0,1.0)
+                for d in [-1.0f32,1.0] {
+                    link(mut f,x+d*0.83,0.079,z,x,0.079,z+0.55,0.085,0xff5028,alpha*if f.quiet { 0.28 } else { 0.92 })
+                }
+            }
+        }
+    }
+    for e in b.runners { alien(mut f, e, false, false, lag) }
+    for i in 0..b.crew { soldier(mut f, b, i, x) }
+    let center = formation_x(x, b.crew)
+    barrier(mut f, b, center)
+    boost(mut f, b, center)
+    if b.freeze > 0 {
+        let age = (90 + b.lab * 30 - b.freeze).to_f32()
+        let diameter = 3.0 + age * 1.05
+        if diameter < 100.0 {
+            effect(mut f, 4, center, 0.24, 3.0, diameter, 0.0, diameter, 0x49ffff, 0.82, 0.0)
+            ring(mut f, center, 0.33, 3.0, diameter * 0.87, 0.32, 0x73ffff)
+        }
+    }
+    let count = b.traces.len()
+    let stride: u64 = if count > 180 { 3 } else if count > 96 { 2 } else { 1 }
+    for i in 0..count {
+        if i % stride == 0 { tracer(mut f, b.traces[i], b.power, blend) }
+    }
+    for i in (b.bursts.len() - std.num.min(52, b.bursts.len()))..b.bursts.len() {
+        shatter(mut f, b.bursts[i], blend)
+    }
+    gate(mut f, b, b.gate_z - lag * 0.12)
+}
+
+
+priv fn convoy(mut f: RenderFrame,t: f32,b: Simulation) {
+    for side in [-1.0f32, 1.0f32] {
+        let z = 2.5 + std.f32.sin(t * 1.1 + side) * 1.3
+        let progress = 0.5-0.5*std.f32.cos(b.secured.to_f32()*3.141593/180.0)
+        z -= progress*(10.0-terminal_z(b,b.road))
+        let x = side * (8.85-4.9*progress)
+        let first = f.objects.len()
+        part(mut f,85,0.0,0.0,0.0,4.37,1.43,1.77,0xaa957c)
+        part(mut f,86,1.04,0.279,0.0,1.86,0.69,1.24,GLASS)
+        for d in [-1.0f32,1.0] {
+            engine(mut f,-1.26,0.0,d*0.67,0.56,0.0,0.93)
+            part(mut f,64,-0.16,0.38,d*0.64,2.17,0.43,0.71,CERAMIC)
+            part(mut f,69,-0.21,0.16,d*0.899,1.5,0.49,0.138,GRAPHITE)
+            flare(mut f,x+d*0.67,1.49,z+1.89,0.85,0x6ed8ff,0.84)
+        }
+        attach(mut f,first,FlightPath { x,y:1.49+0.087*std.f32.sin(t*1.3+side),z,yaw:-1.570796 })
+    }
+}
+
+// Cut away only the mounts in the squad's sightline. Keep the lane light
+// visible and the actual barrel, targeting and tracer coordinates unchanged.
+priv fn mount_fade(center: f32,crew: u64,x: f32) -> f32 {
+    if crew==0 { return 0.0 }
+    let reach = if crew>12 { 2.0 } else { (std.num.min(crew,3)-1).to_f32()*0.5 }
+    let t = bounded((reach+2.13-magnitude(x-formation_x(center,crew)))*0.89,0.0,1.0)
+    0.94*t*t*(3.0-2.0*t)
+}
+
+priv fn perimeter(mut f: RenderFrame, b: Simulation) {
+    for side in [-1.0f32, 1.0f32] {
+        let x = side * 10.8
+        box(mut f, x, 0.91, -3.0, 3.45, 2.4, 28.0, 0x45515a)
+        for i in 0..8 {
+            let z = 8.0 - i.to_f32() * 3.35
+            let h = if i % 3 == 0 { 2.57 } else { 2.28 }
+            box(mut f, x, h, z, 3.54, 0.98, 2.61, 0x55646b)
+            box(mut f, x, h + 0.46, z, 3.6, 0.13, 2.62, 0x303d46)
+            for j in 0..4 {
+                box(mut f, x - side * 0.61, h + 0.55, z + 0.72 - j.to_f32() * 0.48, 1.42, 0.085, 0.19, 0x1b252f)
+            }
+            link(mut f, x - side * 2.32, 0.0, z + 1.02, x - side * 1.62, h + 0.33, z + 1.02, 0.42, 0x343c40, 0.0)
+            box(mut f, x - side * 1.85, h, z, 0.18, 0.36, 1.57, 0x172631)
+            lamp(mut f, x - side * 1.96, h, z, 0.09, 0.16, 1.35, 0xffad3f)
+            if i % 3 == 0 {
+                drum(mut f, x + side * 0.82, h + 1.01, z, 0.48, 1.12, 0x29313a)
+                lamp(mut f, x + side * 0.82, h + 1.62, z, 0.33, 0.19, 0.33, 0xff6951)
+                flare(mut f, x + side * 0.82, h + 1.62, z + 0.22, 1.98, 0xff5c47, 0.57 + 0.29 * std.f32.sin(f.cam.time * 4.0))
+            }
+        }
+    }
+    for p in 0..25 {
+        let k = site(b.grid, p)
+        if !defense(k) { continue }
+        let x = tower_x(p)
+        let z = emplacement_z(p)
+        let offline = b.down[p] > 0
+        let tint: u32 = if offline { 0xff492f } else if k == 14 { 0xca81ff } else if k == 10 { 0xffb556 } else if k == 11 { 0x59d4ff } else { 0x68ffdf }
+        let fade = mount_fade(squad_position(b,f.blend),b.crew,x)
+        ring(mut f,x,0.049,z,1.71,0.045,tint)
+        let first = f.objects.len()
+        let start_fx = f.effects.len()
+        let mount = b.mounts[p]
+        let a = mount.yaw
+        let sin = std.f32.sin(a)
+        let cos = std.f32.cos(a)
+        let kick = if mount.last == 0 || offline { 0.0 } else { std.num.max(0.0, 1.0 - (b.tick - mount.last).to_f32() * 0.16) }
+        let reach = barrel_length(k) - kick * 0.15
+        drum(mut f, x, 0.29, z, 1.64, 0.58, 0x293846)
+        drum(mut f, x, 0.69, z, 1.28, 0.32, 0x677374)
+        ring(mut f, x, 0.77, z, 1.31, 0.082, tint)
+        drum(mut f, x, 0.89, z, 0.92, 0.19, 0x18242e)
+        for j in 0..rank_at(b.grid, p) {
+            lamp(mut f, x - 0.27 + j.to_f32() * 0.18, 0.37, z + 0.77, 0.1, 0.14, 0.035, tint)
+        }
+        if k == 11 {
+            for j in 0..3 {
+                let height = 1.02 + j.to_f32() * 0.21
+                drum(mut f, x, height, z, 0.78, 0.21, 0x22303b)
+                ring(mut f, x, height, z, 0.81, 0.084, tint)
+            }
+            let orb = 1.84 + 0.09 * std.f32.sin(f.cam.time * 5.0)
+            shape(mut f, 9, x, orb, z, 0.54, 0.57, 0.54, tint, 0.0, 0.0, 0.0, 0.64)
+            flare(mut f, x, orb, z + 0.26, 1.39 + kick, tint, 0.72)
+        } else {
+            shape(mut f, 25, x, 1.23, z, 1.13, 0.54, 0.84, 0x566164, a, 0.0, 0.0, 0.0)
+            shape(mut f, 0, x - sin * 0.4, 1.21, z + cos * 0.4, 0.66, 0.32, 0.17, 0x17232c, a, 0.0, 0.0, 0.0)
+            shape(mut f, 0, x - sin * 0.49, 1.21, z + cos * 0.49, 0.41, 0.071, 0.04, tint, a, 0.0, 0.0, 0.85)
+            for side in [-1.0f32, 1.0f32] {
+                let dx = x + side * cos * 0.287
+                let dz = z + side * sin * 0.287
+                let mx = dx + sin * reach
+                let mz = dz - cos * reach
+                let w = if k == 10 { 0.41 } else { 0.139 }
+                link(mut f, dx - sin * 0.19, 1.38, dz + cos * 0.19, mx, 1.87, mz, w, 0x1f2d38, 0.0)
+                link(mut f, dx, 1.44, dz, dx + sin * reach * 0.53, 1.69, dz - cos * reach * 0.53, w + 0.09, 0x879089, 0.0)
+                shape(mut f, 0, mx, 1.87, mz, w + 0.045, w + 0.045, 0.15, 0x566068, a, 0.41, 0.0, 0.0)
+                if kick > 0.0 { flare(mut f, mx, 1.9, mz, 1.54 * kick, 0xffcc72, kick) }
+            }
+        }
+        if fade>0.0 {
+            let mask = (fade*31.0).to_u32()<<27u32
+            for i in first..f.objects.len() { f.objects[i].color = f.objects[i].color | mask }
+            for i in start_fx..f.effects.len() { f.effects[i].glow *= 1.0-fade }
+        }
+        if offline {
+            let smoke = wrap_span(f.cam.time * 1.25 + x, 1.0)
+            effect(mut f, 1, x + smoke * 0.48, 1.53 + smoke * 1.81, z, 1.99, 2.47, 0.0, 0x35323a, (0.95 - smoke)*(1.0-fade), f.cam.time)
+        }
+    }
+}
+
+priv fn battlefield_support(mut f: RenderFrame,b: Simulation,x: f32,t: f32) {
+    if b.mission == 16 && b.convoy_z < 3.0 {
+        let z = b.convoy_z
+        let c = b.convoy_x
+        effect(mut f,4,c,0.11,z,4.89,0.0,3.55,0x56ffa7,0.99,0.0)
+        effect(mut f,5,c,1.44,z,4.86,2.9,0.0,0x46ffac,0.51,0.0)
+        shape(mut f,32,c,0.67,z,2.14,1.18,2.4,0x3f7b68,0.0,0.0,0.0,0.0)
+        lamp(mut f,c,1.31,z,1.2,0.1,0.32,0x7cffbc)
+        lamp(mut f,c,1.32,z,0.32,0.1,1.2,0x7cffbc)
+        let pt = project(f.cam,c,3.02,z)
+        rect(mut f,pt.x-67.0,pt.y-17.0,134.0,34.0,0x06362a,0.96,6.0)
+        label(mut f,pt.x,pt.y,"RESCUE",16.0,0x75ffbf,4,1)
+    }
+    for i in 0..active_bots(b) {
+        let mount = bot_mount(x,t,i)
+        drone(mut f,i%5,FlightPath { x:mount.x,y:mount.y+0.16,z:mount.z+0.437,yaw:-1.570796 })
+    }
+    for lane in 0..5 {
+        let k = trap_at(b.lanes,lane)
+        if k == 0 { continue }
+        let px = tower_x(lane)
+        let tint: u32 = match k { 1 => 0xffcc47,2 => 0xff6233,3 => 0x64dfff,_ => 0x69ffd8 }
+        effect(mut f,4,px,0.08,0.97,3.02,0.0,1.37,tint,0.89,0.0)
+        if k == 1 { box(mut f,px,0.48,1.0,2.62,0.89,0.57,0x5f7375) }
+        if k == 3 { effect(mut f,5,px,0.59,1.0,2.94,1.17,0.0,tint,0.71,0.0) }
+        if k == 4 { scout(mut f,px,1.01,1.0,0.0) }
+        drum(mut f,px,0.19,1.0,0.84,0.36,0x304159)
+        ring(mut f,px,0.38,1.0,0.76,0.05,tint)
+    }
+    for q in b.zones {
+        let heavy = q.kind >= 4
+        let tint: u32 = match q.kind { 1 => 0xff611d,3 => 0x58dfed,4 => 0xffbd53,_ => 0xbb7aff }
+        let r: f32 = match q.kind { 1 => 2.6,2 => 4.0,3 => 5.5,4 => 3.3,_ => 9.4 }
+        let u = std.num.min(1.0,q.life.to_f32()*0.1)
+        effect(mut f,4,q.x,0.083,q.z,r*2.0,0.0,r*2.0,tint,u*0.59,0.0)
+        if q.kind == 4 {
+            effect(mut f,6,q.x,0.09,q.z,0.0,24.0,0.0,tint,u,2.01)
+            effect(mut f,6,q.x,0.09,q.z,0.0,24.0,0.0,0xffffff,u,0.54)
+            flare(mut f,q.x,0.66,q.z,8.4,tint,u)
+        } else if q.kind == 2 || q.kind == 5 {
+            let d: f32 = if heavy { 2.78 } else { 0.76 }
+            shape(mut f,31,q.x,d*0.58,q.z,d,d,d,0x0e0622,t,0.0,0.0,0.0)
+            shape(mut f,5,q.x,d*0.58,q.z,d*1.8,0.11,d*1.8,tint,t,0.4,0.43,0.9)
+        }
+        for j in 0..(if heavy { 23u64 } else { 4u64 }) {
+            let v = wrap_span(t*0.85+j.to_f32()*0.618,1.0)
+            let a = j.to_f32()*2.4-t*4.0
+            let px = q.x+r*v*std.f32.sin(a)
+            let pz = q.z+r*v*std.f32.cos(a)
+            if q.kind == 1 {
+                effect(mut f,7,px,0.49,pz,1.18,1.8,0.0,tint,u*0.76,v*0.46)
+            } else {
+                effect(mut f,6,px,0.25+v,pz,0.57*std.f32.cos(a),0.29,-0.57*std.f32.sin(a),tint,u*0.84,0.115)
+            }
+        }
+    }
+}
+
+priv fn debris(mut f: RenderFrame,h: Hazard,lag: f32) {
+    let ticks = h.warning.to_f32()+lag
+    let y = if h.kind == .Fall { 13.0*bounded(ticks/36.0,0.0,1.0)*(2.0-bounded(ticks/36.0,0.0,1.0)) } else { 0.0 }
+    let d = 2.0*h.width
+    if !h.passed {
+        effect(mut f,4,h.x,0.085,h.z,d+0.47,0.0,d+0.47,0xff3821,0.98,0.0)
+        if h.kind == .Fall {
+            ring(mut f,h.x,0.1,h.z,d+ticks*0.054,0.12,0xffb435)
+            effect(mut f,3,h.x,0.074,h.z,d,0.0,d,0xff2612,0.49+0.2*std.f32.cos(ticks*0.33),0.0)
+            let point = project(f.cam,h.x,1.92,h.z)
+            label(mut f,point.x,point.y,"arrow.down.circle.fill",29.0,0xff6436,5,1)
+            if ticks > 36.0 { return }
+            flare(mut f,h.x,y+1.36,h.z,d*1.6,0xff6e21,0.94)
+        }
+    }
+    effect(mut f,3,h.x,0.058,h.z,d*1.1,0.0,d,0x120e10,0.89-y*0.05,0.0)
+    shape(mut f,63,h.x,0.035+y,h.z,d,1.91,2.31,0x875a44,h.x*0.41+y*0.11,0.0,0.0,-1.0)
+    for side in [-1.0f32,1.0] {
+        shape(mut f,63,h.x+side*0.94,0.042+y,h.z+0.55,0.73,0.72,0.81,0x936854,side*1.41,0.0,0.0,-1.0)
+        if !h.passed { lamp(mut f,h.x+side*h.width,0.106,h.z,0.09,0.055,2.5,0xff5326) }
+    }
+}

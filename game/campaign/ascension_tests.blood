@@ -1,0 +1,184 @@
+namespace relay
+
+priv fn equipped() -> SaveData {
+    let s = SaveData { cleared:25, arsenal:4, barracks:4, lab:4, salvage:2100,
+        kit:Kit { gun:5, first:2, second:5, third:6, shield:7 } }
+    assert construct(mut s,2,.Build,4)
+    assert construct(mut s,11,.Build,9)
+    assert construct(mut s,13,.Build,10)
+    assert construct(mut s,17,.Build,13)
+    assert valid(s)
+    s
+}
+
+priv fn finish_run(mut b: Simulation) {
+    b.priority = true
+    for j in 0..13200 {
+        let aim = if b.mission == 16 && b.convoy_z < 3.0 && b.convoy_z > -3.0 {
+            b.convoy_x
+        } else { frontier_pilot(b) }
+        if b.heavy == 100 { unleash(mut b) }
+        step(mut b,aim,j%120 == 0)
+        if b.phase != .Running { break }
+    }
+    if b.phase != .Won { dbg("mission ${b.mission}, wave ${b.wave}, tick ${b.tick}, hull ${b.integrity}, rescued ${b.rescued}, cores ${b.destroyed}, boss ${b.boss_hp}, crew ${b.crew}") }
+    assert b.phase == .Won
+}
+
+test "the last two chapters can be completed on campaign and veteran" {
+    let s = equipped()
+    for mode in 0..2 {
+        for mission in 15..25 {
+            let b = start(mission,s)
+            if mode == 1 { veteran_waves(mut b) }
+            finish_run(mut b)
+            if mission == 16 { assert b.rescued >= 2 }
+            if mission%5 == 4 { assert b.boss_hp == 0 && b.tick > length_ticks(b) }
+        }
+    }
+}
+
+test "hold the line survives reloads then extraction after an endless wave pays once" {
+    let g = new_game(equipped())
+    prepare_fort(mut g.save)
+    assert install_trap(mut g.save.defense_run,1,4)
+    assert !install_trap(mut g.save.defense_run,1,2)
+    assert !install_trap(mut g.save.defense_run,5,1)
+    assert g.save.defense_run.credits == 90
+    for i in 1..=9 {
+        let data = std.json.encode(g.save)
+        g = new_game(decode_save(data).unwrap_or(SaveData {}))
+        defend(mut g)
+        assert g.battle.hold && g.battle.wave == i && boss_round(g.battle) == (i%4 == 0)
+        finish_run(mut g.battle)
+        fort_result(mut g.save,g.battle)
+        assert valid(g.save) && g.save.defense_run.cleared == i
+    }
+    let reward = g.save.defense_run.pot
+    let initial = g.save.salvage
+    assert reward > 0 && g.save.best_wave == 9
+    extract_fort(mut g.save)
+    extract_fort(mut g.save)
+    assert g.save.salvage == initial + reward && g.save.defense_run.seed == 0
+}
+
+test "old ratings and mastery survive the final chapter without aliasing" {
+    let old = SaveData { version:2, cleared:15, ratings:(2u64 << 28) + (3u64 << 58) }
+    let s = decode_save(std.json.encode(old)).unwrap_or(SaveData {})
+    assert stars(s,14,false) == 2 && stars(s,14,true) == 3
+    assert stars(s,15,false) == 0
+    s.cleared = 24
+    let b = start(24,s)
+    b.phase = .Won
+    b.kills = 1510
+    remember(mut s,b)
+    award(mut s,b)
+    assert s.cleared == 25 && stars(s,24,false) > 0 && stars(s,24,true) == 0
+    assert stars(s,14,true) == 3 && valid(s)
+    assert start(24,s).training == 3
+    s.mastery[0] = 1000000001
+    assert !valid(s)
+}
+
+test "plot tiers and specialization move across districts and survive a save" {
+    let s = equipped()
+    assert plots(s) == 25
+    assert construct(mut s,22,.Build,4)
+    assert construct(mut s,21,.Build,18)
+    assert construct(mut s,23,.Build,14)
+    for i in 0..3 { assert construct(mut s,23,.Upgrade,0) }
+    assert construct(mut s,23,.Tune,0)
+    assert construct(mut s,23,.Relocate,17)
+    let restored = decode_save(std.json.encode(s)).unwrap_or(SaveData {})
+    assert site(restored.grid,21) == 18 && site(restored.grid,23) == 13
+    assert rank_at(restored.grid,17) == 4 && restored.grid.quick == cue(17)
+    assert !construct(mut restored,25,.Build,4)
+}
+
+test "heavy weapons and pause preserve cooldown and input edges" {
+    let g = new_game(equipped())
+    deploy(mut g)
+    g.battle.run_in = 0
+    g.battle.heavy = 100
+    update(mut g,InputState { priority:1, heavy:1 })
+    assert g.battle.zones.len() == 1 && g.battle.priority && g.battle.heavy == 0
+    update(mut g,InputState { pause:1 })
+    update(mut g,InputState { elapsed:0.1, priority:1, heavy:1 })
+    assert g.battle.zones[0].life == 90 && g.battle.priority
+    update(mut g,InputState { pause:1 })
+    update(mut g,InputState { elapsed:1.0/60.0, heavy:1 })
+    assert g.battle.zones[0].life == 89 && g.battle.zones.len() == 1
+}
+
+test "adaptive music follows the colony, boss, critical and debrief states" {
+    let g = new_game(equipped())
+    score_state(mut g,0.1)
+    assert g.suite == 0
+    deploy(mut g)
+    g.battle.boss_hp = 400
+    score_state(mut g,0.1)
+    assert g.suite == 5 && g.intensity > 0.0
+    g.battle.boss_hp = 0
+    g.battle.crew = 1
+    g.battle.shields = 0
+    score_state(mut g,0.1)
+    assert g.suite == 6
+    g.battle.phase = .Won
+    g.screen = .Report
+    score_state(mut g,0.1)
+    assert g.suite == 7
+}
+
+test "frost sets up fusion damage and gravity collapses on the last tick" {
+    let b = start(23,SaveData {})
+    b.foes.push(Enemy { x:2.0,z:-6.0,kind:.Walker,hp:840 })
+    zone(mut b,0.0,-6.0,3,2,0)
+    fields(mut b)
+    assert b.foes[0].chill > 0
+    wound(mut b,0,gun_damage(.Fusion,10),true)
+    assert b.foes[0].hp == 630
+    zone(mut b,0.0,-6.0,5,2,100)
+    fields(mut b)
+    assert b.foes[0].x < 2.0 && b.foes[0].hp == 630
+    fields(mut b)
+    assert b.foes[0].hp == 480 && b.zones.is_empty()
+}
+
+test "all 14 gun types have a firing cycle, damage and separate cues" {
+    let voices: u64 = 0
+    for id in 0..14 {
+        let gun = weapon(id)
+        let sound = cue(cue_id(gun))
+        assert voices & sound == 0
+        voices = voices | sound
+        assert interval(gun,0,0) >= 2 && gun_damage(gun,10) > 0
+    }
+    assert interval(.Rotary,12,0)<interval(.Rotary,0,0)
+    assert interval(.Flechette,0,8)>interval(.Flechette,0,7)
+    assert gun_damage(.Singularity,10)>gun_damage(.Fusion,10)
+}
+
+test "advanced shields reward blocks in different ways" {
+    for id in 5..8 {
+        let b = start(1,SaveData { lab:4,kit:Kit { shield:id } })
+        let prior = b.shields
+        strike(mut b)
+        assert b.shields+1 == prior
+        if id == 5 { assert b.heavy == 57 }
+        if id == 6 { assert b.zones[0].kind == 3 }
+        if id == 7 { assert b.hurt == 112 && prior == 6 }
+    }
+}
+
+test "defeat forfeits the defense haul and the colony survives" {
+    let g = new_game(equipped())
+    prepare_fort(mut g.save)
+    g.save.defense_run.pot = 620
+    let before = std.json.encode(g.save.grid)
+    let money = g.save.salvage
+    defend(mut g)
+    g.battle.phase = .Lost
+    fort_result(mut g.save,g.battle)
+    assert g.save.defense_run.seed == 0 && g.save.salvage == money
+    assert before == std.json.encode(g.save.grid)
+}

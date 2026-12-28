@@ -1,0 +1,579 @@
+namespace relay
+
+@derive(Copy, Eq)
+priv enum Phase { Running, Lost, Won }
+@derive(Copy, Eq)
+priv enum Unit { Drone, Brute, Spitter, Elite, Colossus, Skimmer, Guardian, Splitter, Digger, Wasp, Bomber, Healer, Leech, Core, Leviathan, Queen,
+    Widow, Walker, Carrier, Phantom, Artillery, Weaver, Ravager, Harvester, Cathedral, Eater }
+@derive(Copy, Eq)
+priv enum Bonus { Troops, Power, Shield, Cargo, Rapid, Explosive, Pierce, Specialist, Overdrive }
+
+priv struct Enemy {
+    anchor: f32 = 0.0
+    approached: bool = false
+    arrival: u64 = 0
+    flight: f32 = 0.0
+    collapse: f32 = 0.0
+    gait: Gait = Gait {}
+    kind: Unit
+    id: u64 = 0
+    pending: u64 = 0
+    plates: u64 = 2
+    burn: u64 = 0
+    chill: u64 = 0
+    x: f32
+    z: f32
+    hp: u64
+    dx: f32 = 0.0
+    dz: f32 = 0.0
+    flank: bool = false
+    flash: u64 = 0
+    age: u64 = 0
+}
+
+@derive(Copy, Eq)
+priv enum Threat { Shot, Obstacle, Fall }
+
+@derive(Copy)
+priv struct Hazard {
+    source: u64 = 0
+    start_x: f32 = 0.0
+    start_y: f32 = 0.74
+    origin: f32 = 0.0
+    arc: bool = false
+    x: f32
+    z: f32
+    dz: f32 = 0.0
+    width: f32
+    warning: u64 = 0
+    kind: Threat = .Shot
+    anchor: f32 = 0.0
+    passed: bool = false
+}
+
+@derive(Copy)
+priv struct Burst {
+    stone: bool = false
+    x: f32
+    z: f32
+    life: u64 = 40
+    scale: f32 = 1.0
+    color: u32
+}
+
+priv struct Trace {
+    soldier: u64
+    target: u64 = 0
+    origin_y: f32 = 0.99
+    gun: Weapon = .Carbine
+    duration: u64 = 5
+    damage: u64 = 0
+    spread: f32 = 0.0
+    hot: bool = false
+    blast: bool = false
+    pierce: bool = false
+    origin_z: f32
+    target_y: f32
+    from: f32
+    x: f32
+    z: f32
+    life: u64 = 5
+}
+
+priv struct Simulation {
+    horizon: Horizon = Horizon {}
+    run_in: u64 = 0
+    terminal: f32 = 1.0
+    secured: u64 = 0
+    road: f32 = 0.0
+    last_road: f32 = 0.0
+    mission: u64
+    seen: u64 = 0
+    priority: bool = false
+    training: u64 = 0
+    range_mode: bool = false
+    heavy: u64 = 25
+    rockets: u64 = 0
+    command: bool = false
+    weaving: bool = false
+    radar: u64 = 0
+    drones: u64 = 0
+    repair: u64 = 0
+    capacitor: u64 = 0
+    zones: Vec<Field> = []
+    hold: bool = false
+    wave: u64 = 0
+    lanes: u64 = 0
+    rescued: u64 = 0
+    convoy_x: f32 = 0.0
+    convoy_z: f32 = 10.0
+    weather: u64 = 0
+    veteran: bool = false
+    seed: u64
+    tick: u64 = 0
+    phase: Phase = .Running
+    x: f32 = 0.0
+    prev_x: f32 = 0.0
+    crew: u64
+    shields: u64
+    lab: u64
+    power: u64
+    delay: u64
+    serial: u64 = 0
+    kit: Kit = Kit {}
+    grid: Grid = Grid {}
+    boots: [Foot;48] = [Foot {};48]
+    gunners: Vec<Gunner> = []
+    shield_max: u64 = 0
+    recharge: u64 = 0
+    haste: u64 = 0
+    overdrive: u64 = 0
+    blast: u64 = 0
+    pierce: u64 = 0
+    ricochet: bool = false
+    destroyed: u64 = 0
+    integrity: u64 = 100
+    down: Vec<u64> = []
+    mounts: Vec<Mount> = []
+    reinforcements: u64 = 0
+    orbital: u64 = 0
+    finale: u64 = 0
+    defeated_at: u64 = 0
+    tremor: u64 = 0
+    fallen: Enemy = Enemy { kind:.Colossus,x:0.0,z:0.0,hp:0 }
+    extra: u64 = 0
+    refinery: u64 = 0
+    expedition: bool = false
+    risk: u64 = 0
+    stage: u64 = 0
+    mods: u64 = 0
+    gates: u64 = 0
+    active_ticks: u64 = 0
+    charge: u64 = 0
+    freeze: u64 = 0
+    hurt: u64 = 0
+    impact: u64 = 0
+    first: Contact = Contact {}
+    batch: bool = false
+    hit_y: f32 = 0.7
+    hit_x: f32 = 0.0
+    hit_z: f32 = 0.0
+    blocked: bool = false
+    hits: u64 = 0
+    receipt: GateReward = GateReward {}
+    lost_job: u64 = 0
+    next_crew: u64 = 24
+    missing: Vec<u64> = []
+    gain: Bonus = .Troops
+    gain_ticks: u64 = 0
+    kills: u64 = 0
+    escaped: u64 = 0
+    escape_ticks: u64 = 0
+    breach_fx: u64 = 0
+    breach_x: f32 = 0.0
+    lanes_hit: u64 = 0
+    recent: Losses = Losses {}
+    losses: Losses = Losses {}
+    streak: u64 = 0
+    best: u64 = 0
+    streak_ticks: u64 = 0
+    bounty: u64 = 0
+    runners: Vec<Enemy> = []
+    cargo: u64 = 0
+    gate_z: f32 = 10.0
+    left: Bonus = .Troops
+    right: Bonus = .Power
+    notice: str = ""
+    notice_ticks: u64 = 0
+    boss_hp: u64 = 0
+    foes: Vec<Enemy> = []
+    hazards: Vec<Hazard> = []
+    bursts: Vec<Burst> = []
+    traces: Vec<Trace> = []
+    sound: u64 = 0
+}
+
+priv fn start(m: u64, s: SaveData) -> Simulation {
+    let shield = s.lab - 1 + support(s.grid, 8) + (if s.kit.shield == 7 { 3 } else { 0 })
+    let training = if s.kit.gun < s.mastery.len() { std.num.min(3,s.mastery[s.kit.gun] / 500) } else { 0u64 }
+    let b = Simulation {
+        mission: m, seed: 355 + m, crew: 4 + s.barracks * 2 + support(s.grid, 6), shields: shield,
+        lab: s.lab, power: 8 + 2 * s.arsenal + support(s.grid, 5), delay: 13 - s.arsenal,
+        shield_max: std.num.max(2, shield), grid: s.grid, kit: s.kit, refinery: support(s.grid, 7),
+        down: Vec.filled<u64>(25, 0), training, radar: support(s.grid,18), drones: support(s.grid,13),
+        repair: support(s.grid,17), capacitor: support(s.grid,16),
+    }
+    if support(s.grid, 5) >= 2 { b.delay -= 1 }
+    if objective(m) == .Siege {
+        for p in 0..25 { b.mounts.push(Mount {}) }
+    }
+    for i in 0..24 { b.gunners.push(Gunner { ready: i % 5, identity:i+1,job:role(s.kit,i) }) }
+    b
+}
+
+priv fn veteran_waves(mut b: Simulation) {
+    b.veteran = true
+    b.seed += 13067
+}
+
+priv fn first_encounter(b: Simulation) -> bool {
+    b.mission==4 && !b.veteran && !b.hold && !b.expedition
+}
+
+priv fn boss_health(b: Simulation) -> u64 {
+    let base: u64 = match b.mission { 9 => 44500, 14 => 56000, 19 => 71000, 24 => 88000, _ => 32000 }
+    if b.hold { 5000 + 2600 * b.wave } else if b.expedition { base / 2 + b.risk * 1200 } else if b.veteran { base * 5 / 4 } else { base }
+}
+
+priv fn boss_unit(k: Unit) -> bool { k == .Cathedral || k == .Eater || k == .Colossus || k == .Queen || k == .Leviathan }
+
+priv fn length_ticks(b: Simulation) -> u64 {
+    if b.hold { 3600 } else if b.expedition { if objective(b.mission) == .Boss { 2100 } else { 3600 } }
+    else if objective(b.mission) == .Boss { 4800 }
+    else if objective(b.mission) == .Siege { 5400 }
+    else { 7200 }
+}
+
+priv fn rand_step(mut seed: u64) -> f32 {
+    seed = seed * 48271 % 2147483647
+    seed.to_f32() / 2147483647.0
+}
+
+priv fn bounded(x: f32, low: f32, high: f32) -> f32 {
+    if x < low { low } else if x > high { high } else { x }
+}
+
+priv fn magnitude(x: f32) -> f32 { if x < 0.0 { -x } else { x } }
+
+priv fn inform(mut b: Simulation, move msg: str) {
+    b.notice = move msg
+    b.notice_ticks = 75
+}
+
+priv fn bonus_title(kind: Bonus) -> str {
+    match kind {
+        .Troops => "+3 CREW",
+        .Power => "+4 DMG",
+        .Shield => "+3 SHIELD",
+        .Cargo => "+35 SALVAGE",
+        .Rapid => "RAPID FIRE", .Pierce => "PIERCING", .Explosive => "BLAST ROUNDS",
+        .Specialist => "SPECIALIST", .Overdrive => "DOUBLE DMG",
+    }
+}
+
+priv fn strike(mut b: Simulation) {
+    if b.crew > 0 { strike_at(mut b,b.crew-1,b.x,1.1) }
+}
+
+priv fn strike_at(mut b: Simulation,victim: u64,x: f32,z: f32) {
+    if b.hurt > 0 || b.crew == 0 { return }
+    b.hit_x = x
+    b.hit_z = z
+    b.blocked = b.shields > 0
+    b.streak = 0
+    b.hits += 1
+    b.hurt = 32
+    b.impact = 32
+    b.recharge = 0
+    if b.blocked {
+        b.shields -= 1
+        if b.kit.shield == 5 { b.heavy = std.num.min(100,b.heavy+32) }
+        if b.kit.shield == 6 { zone(mut b,b.x,1.0,3,92,0) }
+        if b.kit.shield == 7 && b.x == b.prev_x { b.hurt = 112 }
+        if b.kit.shield == 0 { b.hurt = 49 }
+        if b.kit.shield == 2 { b.reinforcements += 1 }
+        if b.kit.shield == 3 { b.freeze = std.num.max(65, b.freeze) }
+        if b.kit.shield == 4 { b.hurt = 105 }
+        b.sound = b.sound | cue(if b.shields == 0 { 23 } else { 24 })
+        b.bursts.push(Burst { x, z, color: 0x5dedff })
+    } else {
+        let lost = roster_position(b,b.x,victim)
+        casualty(mut b,victim)
+        b.sound = b.sound | cue(if b.crew <= 2 { 25 } else { 3 })
+        b.bursts.push(Burst { x: lost.x, z: lost.z, color: 0xff5c37 })
+    }
+    if b.crew == 0 { b.phase = .Lost }
+}
+
+priv fn falling_debris(mut b: Simulation) {
+    let x = formation_x(b.x,b.crew)
+    b.hazards.push(Hazard { kind:.Fall,x,z:3.0,width:1.52,warning:90 })
+    b.sound = b.sound | cue(22)
+}
+
+priv fn waves(mut b: Simulation) {
+    let t = b.tick
+    let obj = objective(b.mission)
+    let limit = length_ticks(b)
+    if boss_round(b) && t == limit {
+        b.boss_hp = boss_health(b)
+        inform(mut b, boss_name(b.mission))
+        b.sound = b.sound | cue(26)
+    }
+    if t % 720 == 120 && t + 360 < limit && b.boss_hp == 0 {
+        b.gate_z = -32.0
+        let index = t / 720
+        b.left = if index % 3 == 1 { Bonus.Shield } else { Bonus.Troops }
+        b.right = if index % 3 == 2 { Bonus.Cargo } else { Bonus.Power }
+        if b.crew >= 22 && b.left == .Troops { b.left = .Shield }
+        if (index % 3 == 1 && index > 1) || (b.mission >= 5 && index % 2 == 0) || b.expedition {
+            let table = [Bonus.Rapid, .Explosive, .Pierce, .Specialist, .Overdrive, .Power, .Shield, .Troops]
+            let n = (index * 3 + b.mission + b.seed % 8) % 8
+            b.right = table[n]
+            if b.expedition { b.left = table[(n + 3) % 8] }
+            if b.left == b.right { b.right = .Overdrive }
+        }
+        if !b.missing.is_empty() && b.left != .Specialist && b.right != .Specialist {
+            if b.right == .Shield { b.left = .Specialist } else { b.right = .Specialist }
+        }
+        if index % 2 == 1 {
+            let previous = b.left
+            b.left = b.right
+            b.right = previous
+        }
+    }
+    if route_hazard(b,t) {
+        b.hazards.push(Hazard { x: rand_step(mut b.seed) * 10.0 - 5.0, z: -22.0, width: 1.3, warning: 52 })
+    }
+    if road_hazard(b,t) {
+        let x = if t / 435 % 2 == 0 { b.x } else { rand_step(mut b.seed) * 10.0 - 5.0 }
+        if b.hold || obj == .Siege {
+            falling_debris(mut b)
+        } else if t+710 < limit {
+            b.hazards.push(Hazard { x,z:-32.0,width:1.35,kind:.Obstacle,anchor:-32.0-b.road })
+        }
+    }
+    if b.veteran && t % 376 == 170 && t + 300 < limit && b.boss_hp == 0 {
+        b.hazards.push(Hazard { x: b.x, z: -21.0, width: 1.18, warning: 45 })
+    }
+    if obj == .Sabotage && t % 1140 == 240 && t + 330 < limit {
+        inform(mut b, if b.mission == 17 { "Bring down the dropship" } else if b.mission == 22 { "Burn out the nest" } else { "Destroy the marked power core" })
+    }
+    if b.mission >= 5 && b.boss_hp == 0 && t % (if b.mission == 8 { 232 } else { 319 }) == 173 && t + 160 < limit {
+        b.hazards.push(Hazard { x: b.x, width: 1.5, z: -20.0, warning: 55 })
+    }
+    special_waves(mut b)
+    join_wave(mut b)
+}
+
+priv fn discard_at<T>(mut items: Vec<T>, i: u64) {
+    let last = items.len() - 1
+    items.swap(i, last)
+    items.truncate(last)
+}
+
+priv fn advance_enemies(mut b: Simulation) {
+    if b.freeze > 0 { return }
+    let i = b.foes.len()
+    while i > 0 {
+        i -= 1
+        let e = b.foes[i].clone()
+        e.age += 1
+        if e.chill > 0 {
+            e.chill -= 1
+            if e.chill % 2 == 0 {
+                e.dz = 0.0
+                e.dx = 0.0
+                b.foes[i] = move e
+                continue
+            }
+        }
+        if boss_unit(e.kind) {
+            let enraged = e.hp <= boss_health(b) / 2
+            e.x = std.f32.sin(e.age.to_f32() * 0.008) * std.num.min(3.8,lane_limit(e.kind))
+            if e.z < -12.0 { e.z += 0.15 }
+            let rate: u64 = if enraged { 98 } else { 157 }
+            if first_encounter(b) {
+                rate = if enraged { 138 } else { 198 }
+            }
+            if e.kind == .Cathedral || e.kind == .Eater {
+                boss_attack(mut b,e)
+                rate = if enraged { 84 } else { 132 }
+            }
+            if e.kind == .Queen {
+                let u = std.num.min(1.0,e.age.to_f32()/104.0)
+                let orbit = -11.0 + 3.0 * std.f32.sin(e.age.to_f32() * 0.017)
+                e.z = orbit+(-33.0-orbit)*(1.0-u)*(1.0-u)
+                e.x *= 1.35
+                if e.age % 234 == 152 {
+                    for side in [-1.0f32, 1.0f32] {
+                        deploy_child(mut b,e,.Wasp,side*5.7,82)
+                        if enraged { deploy_child(mut b,e,.Wasp,side*4.1,82) }
+                    }
+                    inform(mut b, "Queen  •  Wing swarm")
+                }
+                rate = if enraged { 74 } else { 117 }
+            }
+            if e.kind == .Leviathan && e.age % 330 == 270 {
+                inform(mut b, "Burrow  •  Clear the marked lane")
+                b.hazards.push(Hazard { x: e.x, z: -8.0, width: 2.6, warning: 66 })
+            }
+            if e.age % 240 == 160 {
+                let lesson = first_encounter(b)
+                inform(mut b, if lesson { "Exposed core  •  Double damage" } else { "Weak point open  •  Aim for the glow" })
+            }
+            let barrage = (e.kind == .Cathedral || e.kind == .Eater) && e.age%224 >= 32 && e.age%224 < 194
+            if e.age % rate == 0 && !concealed(e) && !barrage {
+                enemy_shot(mut b,e,b.x,1.55,62)
+                if enraged && magnitude(b.x)>3.7 {
+                    enemy_shot(mut b,e,-b.x,1.45,62)
+                }
+            }
+        } else {
+            let speed: f32 = match e.kind {
+                .Brute => 0.088,
+                .Elite | .Skimmer => 0.15, .Guardian | .Core => 0.083,
+                .Bomber => if e.z > -8.0 { 0.22 } else { 0.12 },
+                _ => 0.115,
+            }
+            e.z += speed
+            if e.kind == .Core && b.mission == 22 && e.age % 15 == 0 && e.burn == 0 { e.hp = std.num.min(950,e.hp+28) }
+            behavior(mut b,mut e)
+            if e.kind == .Healer && !concealed(e) && e.age % 36 == 0 {
+                for ally in mut b.foes {
+                    if magnitude(ally.x - e.x) < 3.3 && ally.hp < 118 && ally.hp > 0 && !boss_unit(ally.kind) { ally.hp += 9 }
+                }
+            }
+            if e.kind == .Skimmer || e.kind == .Wasp {
+                e.x = bounded(e.x + 0.11 * std.f32.cos(e.age.to_f32() * 0.056), -6.3, 6.3)
+            }
+            if (e.kind == .Spitter || e.kind == .Wasp) && e.age == 65 || (e.kind == .Bomber && e.age == 112) {
+                enemy_shot(mut b,e,b.x,0.82,45)
+            }
+            let steer: f32 = if e.kind == .Elite { 0.038 } else { 0.013 }
+            if !e.flank && e.kind != .Core && e.kind != .Ravager && e.kind != .Harvester { e.x += bounded(b.x - e.x, -steer, steer) }
+        }
+        if e.flight != 0.0 && e.age <= 36 {
+            e.x += e.flight*(73-2*e.age).to_f32()/1296.0
+        }
+        e.x = on_road(e.kind,e.x)
+        // Store motion with the actor so swap-removal cannot swap interpolation histories.
+        e.dx = e.x - b.foes[i].x
+        e.dz = e.z - b.foes[i].z
+        let contact = body_contact(b,e)
+        let through = e.z>3.28+((std.num.max(1,b.crew)-1)/(if b.crew>12 { 5 } else { 3 })).to_f32()*0.565+0.94
+        if !boss_unit(e.kind) && (e.z>=-0.48 || contact.time<=1.0) && intercept(mut b,e) {
+            discard_at(mut b.foes,i)
+            continue
+        }
+        if contact.time<=1.0 {
+            register_contact(mut b,contact)
+            discard_at(mut b.foes,i)
+        } else if through {
+            escape(mut b, e)
+            discard_at(mut b.foes,i)
+        } else {
+            if e.flash > 0 { e.flash -= 1 }
+            b.foes[i] = move e
+        }
+    }
+}
+
+priv fn gate_choice(x: f32) -> bool { magnitude(x) >= 0.55 }
+
+priv fn step(mut b: Simulation, target: f32, pulse: bool) {
+    if b.phase != .Running { return }
+    for e in mut b.foes {
+        e.gait.previous_x = e.x
+        e.gait.previous_z = e.z
+        e.gait.previous_age = e.age
+    }
+    b.last_road = b.road
+    b.run_in = 0
+    simulate(mut b,target,pulse)
+    anchor_terminal(mut b)
+    let scroll = b.road-b.last_road
+    if b.finale == 0 && b.phase == .Running { move_columns(mut b,scroll) }
+    march(mut b,scroll)
+    for e in mut b.foes {
+        if e.age > 1 {
+            e.dx = e.x-e.gait.previous_x
+            e.dz = e.z-e.gait.previous_z
+        }
+        if b.freeze == 0 { walk(mut e,scroll) }
+    }
+    for e in mut b.runners {
+        e.gait.previous_age = e.age-1
+        walk(mut e,scroll)
+    }
+}
+
+priv fn simulate(mut b: Simulation,target: f32,pulse: bool) {
+    b.tick += 1
+    if b.tremor > 0 { b.tremor -= 1 }
+    decay_feedback(mut b)
+    for i in 0..b.crew {
+        b.gunners[i].shift_x *= 0.76
+        b.gunners[i].shift_z *= 0.76
+    }
+    b.prev_x = b.x
+    b.x = bounded(b.x + bounded(target - b.x, -0.21, 0.21), -6.0, 6.0)
+    if b.hurt > 0 { b.hurt -= 1 }
+    if b.impact > 0 { b.impact -= 1 }
+    if b.notice_ticks > 0 { b.notice_ticks -= 1 }
+    if b.freeze > 0 { b.freeze -= 1 }
+    if pulse && b.charge == 100 && b.freeze == 0 {
+        b.freeze = 90 + 30 * b.lab
+        b.charge = 0
+        b.sound = b.sound | cue(38 + b.lab)
+        inform(mut b, "RELAY PULSE")
+    }
+    let i = b.bursts.len()
+    while i > 0 {
+        i -= 1
+        b.bursts[i].life -= 1
+        if b.bursts[i].life == 0 { discard_at(mut b.bursts, i) }
+    }
+    if b.finale > 0 {
+        b.finale -= 1
+        if b.finale % 12 == 0 {
+            let a = b.finale.to_f32() * 0.19
+            b.bursts.push(Burst { x: b.fallen.x + 2.9 * std.f32.sin(a), z: b.fallen.z + 2.5 * std.f32.cos(a),
+                color: 0xff8422, scale: if b.finale == 36 { 4.6 } else { 2.15 } })
+            b.tremor = 12
+            b.extra = b.extra | cue(9)
+        }
+        if b.finale == 0 { b.phase = .Won }
+        return
+    }
+    if b.range_mode { range_targets(mut b) } else { waves(mut b) }
+    tactics(mut b)
+    if b.finale > 0 { return }
+    if b.x != b.prev_x { b.active_ticks += 1 }
+    if b.gate_z < 3.0 {
+        b.gate_z += 0.12
+        if b.gate_z >= 3.0 {
+            if gate_choice(b.x) {
+                let reward = if b.x < 0.0 { b.left } else { b.right }
+                collect(mut b, reward)
+            } else {
+                inform(mut b, "Gate missed • Steer left or right")
+                b.sound = b.sound | cue(22)
+            }
+        }
+    }
+    b.batch = true
+    b.first = Contact {}
+    advance_enemies(mut b)
+    travel(mut b)
+    advance_hazards(mut b)
+    b.batch = false
+    let impact = b.first
+    resolve_contact(mut b,impact)
+    if b.phase == .Lost { return }
+    advance_shots(mut b)
+    if b.finale != 0 { return }
+    field_support(mut b)
+    volley(mut b)
+    if b.range_mode { return }
+    if !boss_round(b) && b.tick >= length_ticks(b) {
+        let success = (objective(b.mission) != .Sabotage || b.destroyed >= core_goal(b)) &&
+            (b.mission != 16 || b.rescued >= (if b.expedition { 1 } else { 2 }))
+        b.phase = if success && b.active_ticks >= 15 { .Won } else { .Lost }
+    }
+}
+
+priv fn reward(b: Simulation) -> u64 {
+    if b.expedition && b.phase == .Won { return 70 + b.risk * 40 + b.stage * 45 + b.bounty + b.cargo }
+    if b.phase == .Won { 75 + b.mission * 15 + b.refinery * 12 + b.cargo + b.bounty + (if b.veteran { 100 } else { 0 }) } else { 0 }
+}

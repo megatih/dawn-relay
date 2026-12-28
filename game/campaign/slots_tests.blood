@@ -1,0 +1,71 @@
+namespace relay
+
+test "three colonies keep independent progress and share preferences" {
+    provide { std.sys.MemFs } {
+        let g = launch("root")
+        assert g.screen == .Title && g.library.active == 0
+        for i in 1..4 {
+            g.library.target = i
+            g.library.request = .Create
+            store_changes(mut g,"root",202612280800+i)?
+            assert g.screen == .Intro && g.save.salvage == 0
+            g.save.salvage = i*80
+            g.save.music = i
+            g.library.request = .Preferences
+            g.dirty = true
+            store_changes(mut g,"root",202612280810+i)?
+        }
+        let loaded = launch("root")
+        assert loaded.library.active == 3 && loaded.save.salvage == 240
+        loaded.library.target = 1
+        loaded.library.request = .Load
+        store_changes(mut loaded,"root",202612280900)?
+        assert loaded.save.music == 3 && loaded.save.salvage == 80
+        assert loaded.library.slots[1].salvage == 160
+        assert launch("root").library.active == 1
+    }
+}
+
+test "the old colony survives replacement autosaves and recovery" {
+    provide { std.sys.MemFs } {
+        write_save("root",SaveData { cleared:9,salvage:580 })?
+        let g = launch("root")
+        assert g.library.active == 1 && g.save.cleared == 9
+        g.library.target = 1
+        g.library.request = .Create
+        store_changes(mut g,"root",1)?
+        g.save.salvage = 34
+        g.dirty = true
+        store_changes(mut g,"root",2)?
+        assert g.library.slots[0].archive && g.save.cleared == 0
+        g.library.request = .Restore
+        store_changes(mut g,"root",3)?
+        assert g.save.salvage == 580 && g.save.cleared == 9
+        g.library.request = .Restore
+        store_changes(mut g,"root",4)?
+        assert g.save.salvage == 34
+        std.sys.write_text("root/progress.json","broken")?
+        assert launch("root").library.slots[0].recovered
+        std.sys.write_text("root/backup.json","broken")?
+        assert launch("root").library.slots[0].damaged
+    }
+}
+
+test "continue offers a clean restart of an interrupted veteran sortie" {
+    provide { std.sys.MemFs } {
+        let g = new_game(SaveData { cleared:8 })
+        g.library.active = 2
+        g.mission = 3
+        g.veteran = true
+        deploy(mut g)
+        bookmark(mut g)
+        store_changes(mut g,"root",202612281000)?
+        let loaded = launch("root")
+        loaded.library.target = 2
+        loaded.library.request = .Load
+        store_changes(mut loaded,"root",202612281002)?
+        assert loaded.screen == .Colony && loaded.save.checkpoint == 29
+        restart_checkpoint(mut loaded)
+        assert loaded.battle.veteran && loaded.battle.tick == 0 && loaded.mission == 3
+    }
+}

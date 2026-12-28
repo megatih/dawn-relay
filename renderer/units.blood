@@ -1,0 +1,389 @@
+namespace relay
+
+// Orient a part along its two attachment points, including the vertical component.
+priv fn link(mut f: RenderFrame, x: f32, y: f32, z: f32, tx: f32, ty: f32, tz: f32,
+    width: f32, color: u32, emission: f32) {
+    let dx = tx - x
+    let dy = ty - y
+    let dz = tz - z
+    let flat = std.f32.sqrt(dx * dx + dz * dz)
+    let len = std.f32.sqrt(flat * flat + dy * dy)
+    if len < 0.001 { return }
+    let mesh: u32 = if width < 0.078 || width >= 1.0 || emission > 0.0 { 0 }
+        else if len > width * 4.6 { 27 } else if width >= 0.165 { 20 } else { 19 }
+    shape(mut f, mesh, (x + tx) * 0.5, (y + ty) * 0.5, (z + tz) * 0.5, width, width, len,
+        color, -std.f32.atan2(dx, dz), -std.f32.atan2(dy, flat), 0.0, emission)
+}
+
+priv fn weapon_color(rank: u64) -> u32 {
+    match rank {
+        0 => 0x64dbff, 1 => 0x4fffee, 2 => 0x92ff68, 3 => 0xffd240, 4 => 0xff812b, _ => 0xff55bd,
+    }
+}
+
+priv fn uniform_color(job: u64) -> u32 {
+    match job {
+        1 => 0xc68946, 2 => 0x73908c, 3 => 0xba5142, 4 => 0x70c29d, 5 => 0xe8c369, 6 => 0xd8e671, 7 => 0xff6c27, 8 => 0x5eccea, 9 => 0xf2cc7e, _ => 0x858e87,
+    }
+}
+
+priv fn soldier(mut f: RenderFrame, b: Simulation, i: u64, center: f32) {
+    let pos = roster_position(b,center,i)
+    let x = pos.x
+    let z = pos.z
+    let a = b.gunners[i]
+    let t = std.f32.TAU*(a.march.phase-a.march.travel*(1.0-f.blend))
+    let shift = bounded(b.x-b.prev_x,-0.21,0.21)
+    let gait = std.f32.sin(t)*a.march.pace
+    let job = a.job
+    let w = job_weapon(b.kit,job)
+    let kick = if a.shots > 0 { std.num.max(0.0, 1.0 - (b.tick - a.last).to_f32() * 0.19) } else { 0.0 }
+    let recoil = kick * if w == .Rail || w == .Plasma || w == .Fusion || w == .Singularity { 0.22 } else { 0.107 }
+    let cycle = if a.shots > 0 && a.ready > a.last + 15 && b.tick < a.ready {
+        std.f32.sin(3.14159 * (b.tick - a.last).to_f32() / (a.ready - a.last).to_f32())
+    } else { 0.0 }
+    let tier = weapon_rank(b.power)
+    let accent = uniform_color(job)
+    let core = shot_color(w)
+    let suit: u32 = match job {
+        1 => 0x505f65, 2 => 0x53635e, 3 => 0x706456, 4 => 0xe1dfcf, 5 => 0x9c9074,
+        6 => 0x434f39, 7 => 0x5c504c, 8 => 0xbdcfd8, 9 => 0x293b51,
+        _ => if i % 3 == 1 { 0x83898b } else { 0x9d9f97 },
+    }
+    let bob = magnitude(gait) * 0.034
+    let dx = x-b.hit_x
+    let dz = z-b.hit_z
+    let shock = if b.impact>0 && !b.blocked {
+        let t = (32-b.impact).to_f32()/32.0
+        (1.0-t)*std.f32.sin(5.8*t)/(1.0+dx*dx+dz*dz)
+    } else { 0.0 }
+    let px = x + shift * 0.45 + gait * 0.025 + 0.22*dx*shock
+    let y = 1.06 + bob - recoil * 0.3 - 0.21*shock
+    let gun = x + 0.33
+    let muzzle = z - barrel_reach(w) + recoil + cycle * 0.11
+    let breech = z - 0.32 + cycle * 0.22 + recoil
+    effect(mut f, 3, x, 0.046, z, 1.13, 0.0, 0.98, 0x0b1020, 0.56, 0.0)
+    for sign in [-1.0f32, 1.0f32] {
+        let stride = gait * sign
+        let foot = b.boots[2*i+if sign<0.0 { 0 } else { 1 }]
+        let lift = foot.before+(foot.lift-foot.before)*f.blend
+        let leg = x+sign*0.139
+        let toe = if a.march.formation>0 { foot.px+(foot.x-foot.px)*f.blend } else { leg }
+        let boot = if a.march.formation>0 { foot.pz+(foot.z-foot.pz)*f.blend } else { z+sign*0.11 }
+        let heel = DECK_Y+0.062+lift
+        let shin = joint(boot,heel+0.071,toe)
+        let hip = joint(z,0.821+bob,leg)
+        // Solve in the sagittal plane. The knee bends toward -Z.
+        let knee = bend(hip,shin,0.366,0.357,-1.0)
+        let upper = joint(hip.z,hip.y,hip.x)
+        let pivot = joint(knee.z,knee.y,knee.x)
+        let ankle = joint(shin.z,shin.y,shin.x)
+        bone(mut f,98,upper,pivot,0.191,0.188,0x323f43)
+        bone(mut f,19,pivot,ankle,0.148,0.151,0x26343f)
+        let plate_a = joint(0.84*upper.x+0.16*pivot.x+sign*0.058,0.84*upper.y+0.16*pivot.y,0.84*upper.z+0.16*pivot.z)
+        let plate_b = joint(0.26*upper.x+0.74*pivot.x+sign*0.061,0.26*upper.y+0.74*pivot.y,0.26*upper.z+0.74*pivot.z)
+        bone(mut f,64,plate_a,plate_b,0.117,0.193,suit)
+        let tibia = joint(ankle.x,ankle.y+0.029,ankle.z-0.033)
+        bone(mut f,88,pivot,tibia,0.157,0.154,0x475562)
+        part(mut f,88,knee.z,knee.y,knee.x-0.053,0.164,0.163,0.153,suit)
+        part(mut f,65,knee.z,knee.y-0.031,knee.x-0.127,0.109,0.029,0.019,accent)
+        shape(mut f,96,toe,heel,boot-0.036,0.161,0.124,0.314,0x17202a,-sign*0.09,lift*0.97,0.0,0.0)
+        shape(mut f,96,toe,heel+0.062,boot-0.069,0.156,0.095,0.23,0x485154,-sign*0.09,lift*0.97,0.0,0.0)
+        part(mut f,78,toe,heel+0.12,boot+0.017,0.147,0.138,0.143,GRAPHITE)
+        let shoulder_x = px + sign*0.237
+        let support_hand = sign < 0.0
+        let elbow = if support_hand { px-0.11 } else { px+0.329 }
+        let elbow_z = if support_hand { z-0.272 } else { z+0.014+stride*0.074 }
+        let hand_x = if support_hand { gun-0.058 } else { gun }
+        let hand_z = if support_hand { z-0.464+recoil } else { breech+0.091 }
+        let hand_y = if support_hand { 0.946 } else { y-0.109-cycle*0.099 }
+        shape(mut f,95,shoulder_x,y+0.108,z-0.049,0.184,0.209,0.261,accent,0.0,0.0,sign*0.25,0.0)
+        link(mut f,shoulder_x,y+0.11,z-0.042,elbow,y-0.157,elbow_z,0.149,0x1e2c36,0.0)
+        shape(mut f,17,elbow,y-0.15,elbow_z,0.147,0.149,0.148,0x404b51,0.0,0.0,0.0,0.0)
+        link(mut f,elbow,y-0.154,elbow_z,hand_x,hand_y,hand_z,0.142,suit,0.0)
+        shape(mut f,25,hand_x,hand_y,hand_z,0.124,0.13,0.159,0x192628,a.aim,0.3,0.0,0.0)
+        for k in 0..3 {
+            shape(mut f,19,hand_x-0.01,hand_y-0.046+k.to_f32()*0.035,hand_z-0.04,0.032,0.033,0.127,0x3b4448,1.57,0.0,0.0,0.0)
+        }
+        box(mut f, px + sign * 0.194, y - 0.205, z + 0.142, 0.108, 0.176, 0.124, 0x6a6756)
+    }
+    let mass: f32 = if job == 1 || job == 7 { 0.59 } else { 0.47 }
+    shape(mut f, 95, px, y, z, mass, 0.588, 0.38, suit, a.aim * 0.3, 0.16, -shift * 0.64, 0.0)
+    shape(mut f,25,px,y-0.274,z,0.384,0.197,0.311,0x293637,0.0,0.0,0.0,0.0)
+    drum(mut f,px,y+0.28,z-0.055,0.243,0.133,0x20282c)
+    for side in [-1.0f32,1.0f32] {
+        shape(mut f,64,px+side*0.116,y+0.082,z-0.164,0.196,0.246,0.104,accent,-side*0.34,0.13,0.0,0.0)
+        link(mut f,px+side*0.179,y+0.201,z-0.146,px+side*0.112,y-0.187,z-0.201,0.046,0x252b2c,0.0)
+        for j in 0..2 {
+            box(mut f,px+side*(0.057+0.101*j.to_f32()),y-0.134,z-0.178,0.091,0.139,0.094,0x475052)
+        }
+    }
+    box(mut f, px, y - 0.21, z, 0.435, 0.112, 0.384, 0x202932)
+    box(mut f, px, y + 0.024, z + 0.206, 0.331, 0.439, 0.197, 0x23313a)
+    box(mut f, px, y + 0.038, z + 0.279, 0.281, 0.337, 0.096, suit)
+    for side in [-1.0f32, 1.0f32] {
+        box(mut f, px + side * 0.111, y + 0.028, z + 0.334, 0.025, 0.343, 0.024, 0x4c5148)
+        if job == 3 || job == 5 || job == 7 || job == 8 {
+            drum(mut f, px + side * 0.212, y, z + 0.22, 0.091, 0.34, accent)
+        }
+    }
+    if job == 4 {
+        lamp(mut f, px, y + 0.04, z + 0.344, 0.203, 0.065, 0.031, 0x60ffc5)
+        lamp(mut f, px, y + 0.04, z + 0.344, 0.065, 0.204, 0.031, 0x60ffc5)
+    } else {
+        box(mut f, px, y + 0.031, z + 0.338, 0.171, 0.176, 0.032, 0x323c42)
+        lamp(mut f, px, y + 0.079, z + 0.36, 0.127, 0.039, 0.023, core)
+    }
+    if job == 2 || job == 5 || job == 9 || job == 6 {
+        link(mut f, px - 0.156, y, z + 0.25, px - 0.221, y + 0.72, z + 0.31, 0.021, 0x2a333c, 0.0)
+    }
+    shape(mut f,25,px,y+0.115,z-0.212,0.087,0.121,0.029,0x2c373c,0.0,0.0,0.0,0.0)
+    lamp(mut f,px,y+0.144,z-0.232,0.042,0.018,0.017,core)
+    let head = px + shift * 0.2 + a.aim * 0.08
+    let visor_x = head + 0.15*std.f32.sin(a.aim)
+    let visor_z = z - 0.059 - 0.15*std.f32.cos(a.aim)
+    shape(mut f,94,head,y+0.42,z-0.064,0.287,0.292,0.316,suit,a.aim,0.082,0.0,0.0)
+    shape(mut f,97,visor_x,y+0.407,visor_z,0.292,0.123,0.126,0x091f32,a.aim,0.04,0.0,0.0)
+    shape(mut f,64,head,y+0.488,z-0.154,0.271,0.041,0.202,GRAPHITE,a.aim,0.101,0.0,0.0)
+    shape(mut f,65,head,y+0.556,z-0.084,0.071,0.036,0.184,accent,a.aim,0.021,0.0,0.0)
+    shape(mut f,25,visor_x+0.05*std.f32.sin(a.aim),y+0.424,visor_z-0.049,0.132,0.014,0.017,0x70bed3,a.aim,0.0,0.0,0.54)
+    shape(mut f,18,visor_x,y+0.339,visor_z+0.014,0.162,0.109,0.096,0x323e42,a.aim,0.19,0.0,0.0)
+    lamp(mut f,head,y+0.415,z+0.102,0.096,0.018,0.022,accent)
+    for side in [-1.0f32,1.0f32] {
+        shape(mut f,72,head+side*0.149,y+0.4,z-0.055,0.136,0.054,0.136,ALLOY,a.aim,0.0,1.57,0.0)
+        shape(mut f,24,head+side*0.136,y+0.401,z-0.049,0.127,0.038,0.125,0x18252b,a.aim,0.0,1.57,0.0)
+        shape(mut f,27,visor_x+side*0.068,y+0.335,visor_z-0.037,0.046,0.046,0.068,0x142530,a.aim,0.12,0.0,0.0)
+    }
+    if job == 6 || job == 9 {
+        for side in [-1.0f32, 1.0f32] {
+            shape(mut f, 29, px + side*0.129, y + 0.22, z + 0.26, 0.14, 0.48, 0.16, accent, 0.0, 0.22, -side*0.49, 0.0)
+        }
+    }
+    // Shoulder hardpoint and role kit.
+    if i == 0 {
+        let module = b.kit.heavy
+        let charge = b.heavy.to_f32()*0.01
+        shape(mut f,113u32+module.to_u32(),px-0.22,y+0.19,z+0.17,0.195,0.218,0.47,GRAPHITE,0.0,0.14,0.0,0.0)
+        for j in 0..(module+1) {
+            shape(mut f,72,px-0.22,y+0.18+j.to_f32()*0.048,z+0.406,0.064,0.038,0.064,ALLOY,0.0,1.57,0.0,0.0)
+        }
+        lamp(mut f,px-0.22,y+0.136,z+0.413,0.023+charge*0.101,0.015,0.026,0xffb44a)
+    }
+    if job == 1 || job == 3 || job == 7 {
+        for n in 0..4 {
+            let dx = n.to_f32()*0.077-0.115
+            part(mut f,if job == 1 { 71 } else { 74 },px+dx,y-0.12,z+0.357,0.064,if job == 7 { 0.241 } else { 0.132 },0.064,0xb58949)
+        }
+    } else if job == 2 || job == 9 {
+        shape(mut f,71,head+0.093,y+0.48,visor_z-0.035,0.086,0.114,0.086,GRAPHITE,a.aim,1.571,0.0,0.0)
+        lamp(mut f,head+0.093,y+0.48,visor_z-0.098,0.036,0.036,0.011,accent)
+    } else if job == 6 || job == 5 {
+        part(mut f,if job == 6 { 89 } else { 69 },px,y+0.082,z+0.37,0.256,0.179,0.102,ALLOY)
+    } else if job == 8 {
+        for d in [-1.0f32,1.0] { part(mut f,74,px+d*0.093,y+0.013,z+0.361,0.114,0.389,0.114,0x829ba7) }
+    }
+    box(mut f, gun, y - 0.105 - cycle * 0.125, breech, 0.132, 0.245, 0.149, 0x34404a)
+    lamp(mut f, gun + 0.072, y - 0.085 - cycle * 0.125, breech, 0.016, 0.087, 0.09, core)
+    if w == .Missile || w == .Plasma || w == .Rail {
+        link(mut f, gun, y, z - 0.21, gun, y + 0.08, z + 0.38 + 0.16 * cycle, 0.183, 0x485157, 0.0)
+        lamp(mut f, gun, y + 0.08, z + 0.38 + 0.16 * cycle, 0.151, 0.058, 0.057, core)
+    }
+    let width: f32 = match w { .Plasma | .Missile | .Singularity | .Thermite => 0.231, .Rotary => 0.184, _ => 0.122 }
+    let shoulder = px + 0.278 - a.aim * 0.29
+    link(mut f, shoulder, y + 0.022, z, gun, 0.99, muzzle, width, 0x222934, 0.0)
+    link(mut f, shoulder, y + 0.092, z - 0.13 + recoil, gun, 1.074, muzzle + 0.11, 0.043, core, 0.7)
+    shape(mut f,27,gun,0.99,muzzle,width*1.24,width*1.24,0.154,0x43515a,0.0,0.0,0.0,0.0)
+    shape(mut f,27,gun,0.99,muzzle-0.076,width*0.77,width*0.77,0.018,0x080f10,0.0,0.0,0.0,0.0)
+    let id: u32 = match w {
+        .Carbine => 99,.Scatter => 100,.Rotary => 101,.Burst => 102,.Rail => 103,.Arc => 104,.Plasma => 105,
+        .Missile => 106,.Flechette => 107,.Cryo => 108,.Disc => 109,.Thermite => 110,.Fusion => 111,.Singularity => 112,
+    }
+    part(mut f,id,gun,1.031,breech,0.113+width*0.66,0.31,0.55,if id%2u32 == 0 { ALLOY } else { 0x646d6b })
+    part(mut f,65,gun,1.159,breech+0.072,0.092,0.047,0.171,GRAPHITE)
+    shape(mut f,72,gun,0.99,muzzle+0.059,1.16*width,0.14,1.16*width,ALLOY,0.0,1.57,0.0,0.0)
+    if w == .Rotary || w == .Missile {
+        for n in 0..4 {
+            let spin = n.to_f32() * 1.571 + (if w == .Rotary { f.cam.time * 18.0 } else { 0.785 })
+            let u = gun + 0.089 * std.f32.sin(spin)
+            let v = 0.99 + 0.089 * std.f32.cos(spin)
+            box(mut f, u, v, muzzle + 0.141, 0.065, 0.065, 0.491, 0x1d2528)
+        }
+    }
+    if w == .Rail { box(mut f, gun, 1.15, z - 0.49, 0.115, 0.136, 0.433, 0x172732) }
+    if w == .Singularity || w == .Fusion || w == .Cryo || w == .Arc {
+        for j in 0..4 {
+            shape(mut f, 5, gun, 1.0, muzzle + 0.11 + j.to_f32()*0.119,
+                width*1.69, 0.032, width*1.69, core, 0.0, 1.571, 0.0, 0.41+cycle*0.54)
+        }
+    } else if w == .Disc || w == .Thermite {
+        shape(mut f, 24, gun, 1.02, muzzle + 0.33, 0.42, 0.21, 0.42, 0x526570, f.cam.time, 0.0, 0.0, 0.0)
+        ring(mut f, gun, 1.04, muzzle + 0.33, 0.435, 0.04, core)
+    }
+    if kick > 0.55 {
+        let size = (0.86 + tier.to_f32() * 0.09) * kick
+        flare(mut f, gun, 0.99, muzzle - 0.092, size, core, 0.89)
+        effect(mut f, 6, gun, 0.99, muzzle - 0.53, 0.0, 0.0, 0.55, 0xfff3c4, 0.91, 0.143)
+    }
+    if b.crew <= 2 && i % 2 == 0 {
+        let smoke = wrap_span(f.cam.time * 2.0 + i.to_f32() * 0.3, 1.0)
+        effect(mut f, 1, x, y + smoke * 0.72, z + smoke * 1.3, 0.4 + smoke, 0.4 + smoke,
+            0.0, 0x3e3339, 0.74 * (1.0 - smoke), t * 0.13)
+    }
+}
+
+priv fn alien(mut f: RenderFrame, e: Enemy, frozen: bool, enraged: bool, lag: f32) {
+    let boss = boss_unit(e.kind)
+    let brute = e.kind == .Brute
+    let size = stride_for(e.kind).scale
+    let color: u32 = match e.kind {
+        .Drone => if e.flank { 0xff9621 } else { 0x795648 }, .Brute => 0x57474b, .Elite => 0xa93f33, .Spitter => 0x535842,
+        .Healer => 0x42806a, .Wasp => 0xc28e4d, .Guardian => 0x5b787f, .Leech => 0x835380,
+        .Bomber => 0xb24923, .Splitter => 0x899058, .Digger | .Leviathan => 0x87634b,
+        .Widow => 0x672e4b, .Walker => 0x647686, .Carrier => 0x7d7441, .Ravager => 0x9d5437,
+        .Artillery => 0x675959, .Weaver => 0x277a8b, .Harvester => 0x8c644f, .Phantom => 0x5b568c,
+        .Cathedral => 0x697885, .Eater => 0x453044, .Queen => 0x793959, .Skimmer => 0x436c75,
+        .Colossus => if !enraged { 0x783e38 } else { 0x9c452b }, _ => 0x707675,
+    }
+    let shell: u32 = if frozen { 0x61edff } else if e.flash > 0 {
+        // Warm the existing surface without replacing the whole silhouette on every hit.
+        let mask: u32 = if boss { 0xfefefe } else { 0xfcfcfc }
+        let step: u32 = if boss { 1 } else { 2 }
+        let base = (color & mask) >> step
+        base + (if boss { (0x8c5252u32 & mask) >> step } else { 2*base + ((0xf3d9b6u32 & mask) >> step) })
+    } else { color }
+    let eye: u32 = if frozen { 0xdbffff } else if e.kind == .Spitter { 0x8eff59 } else { 0xff4922 }
+    let dark: u32 = if frozen { 0x28658a } else { 0x281434 }
+    let back = if frozen { 0.0 } else { lag }
+    let x = e.x - back * e.dx
+    let z = e.z - back * e.dz
+    let age = std.num.max(0.0,e.age.to_f32() - if e.age == e.gait.previous_age { 0.0 } else { back })
+    if e.approached && e.age==0 && (e.kind==.Queen || e.kind==.Wasp) {
+        age = -(e.anchor-z)/if e.kind==.Queen { 0.335 } else { 0.115 }
+    }
+    let t = age*0.058+(e.id%17).to_f32()*0.33
+    let y = keel_y(e,age,back)
+    if e.kind != .Queen {
+        let span = if boss { 7.48 } else { size*2.13 }
+        effect(mut f,3,x,0.019,z,span,0.0,span*1.18,0x0c0b19,if e.kind == .Wasp { 0.33 } else { 0.69 },0.0)
+    }
+    if e.kind == .Core {
+        if f.cam.biome == 18.0 {
+            aircraft(mut f,5,FlightPath { x,y:1.22+0.14*std.f32.sin(t*2.7),z,yaw:1.570796,gear:0.84 })
+        } else if f.cam.biome == 23.0 {
+            for j in 0..8 {
+                let a = j.to_f32()*0.7854
+                shape(mut f,23,x+1.24*std.f32.sin(a),1.17,z+1.24*std.f32.cos(a),0.91,2.96,1.03,0x824556,-a,0.44,0.0,0.0)
+            }
+        } else { drum(mut f, x, 0.48, z, 2.54, 0.96, 0x282e3d) }
+        if f.cam.biome != 18.0 { shape(mut f, 31, x, 1.82, z, 1.82, 2.31, 1.82, 0xff9244, t, 0.0, 0.0, 0.67) }
+        ring(mut f, x, 0.21, z, 3.1, 0.12, 0xffbd36)
+        let mark = project(f.cam, x, 3.8, z)
+        if !concealed(e) { label(mut f, mark.x, mark.y, if f.cam.biome == 18.0 { "DROPSHIP" } else if f.cam.biome == 23.0 { "NEST" } else { "CORE" }, 15.0, 0xffdf75, 4, 1) }
+        return
+    }
+    if boss {
+        giant(mut f,e,x,z,age,back,shell,frozen,enraged)
+        return
+    }
+    if e.kind == .Walker || e.kind == .Artillery {
+        let a = 0.23*std.f32.sin(t*0.34)
+        shape(mut f, 25, x, y+0.61, z, 1.65, 0.78, 1.42, shell, a, 0.0, 0.0, 0.0)
+        for d in [-1.0f32, 1.0f32] {
+            let h: f32 = if e.kind == .Walker { 0.29 } else { 1.33 }
+            link(mut f,x+d*0.48,y+0.73,z,x+d*0.48-a,y+0.73+h,z+1.88,0.31,0x232737,0.0)
+            flare(mut f,x+d*0.48-a,y+0.73+h,z+1.88,0.74,0xff733e,0.78)
+        }
+    } else if e.kind == .Carrier || e.kind == .Harvester {
+        for j in 0..6 {
+            let a = j.to_f32()*1.0472
+            let cx = x+0.54*std.f32.cos(a)
+            let cz = z-0.55+0.64*std.f32.sin(a)
+            shape(mut f,31,cx,y+0.77,cz,0.69,1.26,0.77,if e.kind == .Carrier { 0xa5ce5b } else { 0xffb232 },a,0.0,0.0,0.21)
+        }
+    } else if e.kind == .Weaver || e.kind == .Phantom {
+        let tint: u32 = if e.kind == .Weaver { 0x5cffff } else { 0xb58cff }
+        for n in 0..3 {
+            let a = std.f32.sin(t)*0.14+n.to_f32()*2.0944
+            shape(mut f,29,x+1.13*std.f32.cos(a),y+0.51,z+1.13*std.f32.sin(a),0.29,1.64,0.66,tint,a,0.0,-0.41,0.51)
+        }
+        effect(mut f,2,x,0.02,z,3.24,4.2,3.24,tint,0.55,0.0)
+    } else if e.kind == .Ravager || e.kind == .Widow {
+        for d in [-1.0f32,1.0f32] {
+            let a = d*(0.47+0.26*std.f32.sin(t))
+            shape(mut f,30,x+d*0.86,y+0.29,z+1.03,0.58,2.4,0.68,0xdbba93,0.0,if e.kind == .Widow { 0.49 } else { 1.28 },a,0.0)
+        }
+    }
+    if e.kind == .Wasp {
+        y += (1.56+0.14*std.f32.sin(t))*bounded((0.1-z)/5.5,0.0,1.0)
+        for sign in [-1.0f32, 1.0f32] {
+            for j in 0..2 {
+                let dz = j.to_f32() * 0.69
+                let angle = std.f32.sin(age * 0.54 + dz) * 0.61
+                shape(mut f, 39, x + sign * size * 1.04, y + size * angle, z - dz * size,
+                    size * 1.97, size * 0.108, size * 0.55, 0xc9b68a, sign * -0.27, 0.0, sign * angle, 0.08)
+            }
+        }
+    }
+    if e.kind == .Healer || e.kind == .Leech || e.kind == .Bomber {
+        let c: u32 = if e.kind == .Healer { 0x45ff9a } else if e.kind == .Leech { 0xce69ff } else { 0xff4216 }
+        let a = 0.73 + 0.2 * std.f32.sin(t * 2.0)
+        ring(mut f, x, y + 0.67, z, 1.23, 0.093, c)
+        flare(mut f, x, y + 0.7, z, 2.6 * a, c, a)
+    }
+    if e.kind == .Guardian && e.age % 140 < 94 {
+        effect(mut f, 2, x, 0.03, z, 3.5, 4.0, 3.5, 0x638aff, 0.88, 0.0)
+    }
+    if e.kind == .Splitter || e.kind == .Skimmer || e.kind == .Digger {
+        for sign in [-1.0f32, 1.0f32] {
+            if e.kind == .Splitter {
+                armor(mut f, x + sign * 0.55, y + 0.49, z, 0.61, 0.69, 0.86, 0xc0cb66)
+            } else {
+                shape(mut f, 30, x + sign * size * 0.72, y, z + size * 0.64, 0.51 * size, size * 1.59, 0.43 * size, 0xcfbd97, 0.0, 1.48, sign * 0.4, 0.0)
+            }
+        }
+    }
+    if e.burn > 0 { flare(mut f, x, y + 0.81, z, 2.3, 0xff6027, 0.86) }
+    let sway = e.gait.lean*0.18+std.f32.sin(stride_angle(e,back))*e.gait.pace*0.046
+    shape(mut f,43,x,y,z,size*1.13,size*0.89,size*1.77,dark,0.0,0.0,-sway,0.0)
+    legs(mut f,e,x,y,z,age,back,shell)
+    shape(mut f,41,x,y+0.014*size,z+size*0.53,size*0.86,size*0.74,size*0.73,shell,0.0,-0.12,-sway,0.0)
+    for k in 0..3 {
+        let dz = (k.to_f32() - 1.0) * 0.437
+        let width = size * (1.31 - magnitude(dz) * 0.46)
+        shape(mut f,42,x,y+size*(0.273-dz*0.19),z+size*dz,width,size*0.82,size*1.02,shell,0.0,dz*0.27,-sway,0.0)
+        if k != 2 {
+            shape(mut f, 23, x, y + size * 0.59, z + size * dz, size * 0.21, size * 0.53, size * 0.25, shell, 0.0, -0.75, 0.0, 0.0)
+        }
+    }
+    if e.flank {
+        let strength = if e.z > -8.0 { 0.92 } else { 0.54 }
+        effect(mut f, 4, x, 0.071, z, 2.53, 0.0, 2.42, 0xffc44e, strength, 0.0)
+        for side in [-1.0f32, 1.0f32] {
+            link(mut f, x + side * 0.59, 0.56, z - 0.5, x + side * 0.59, 0.47, z - 1.49, 0.078, 0xff9320, 0.94)
+        }
+    }
+    if e.kind == .Spitter {
+        armor(mut f, x, y + 0.54, z - 0.35, 0.67, 0.64, 0.67, 0x75d631)
+        flare(mut f, x, y + 0.79, z - 0.34, 1.46, eye, 0.57)
+    }
+    for sign in [-1.0f32, 1.0f32] {
+        if e.kind == .Wasp {
+            for i in 0..3 {
+                let a = joint(x+sign*0.34,y-0.05,z-i.to_f32()*0.36)
+                let tip = joint(x+sign*0.76,y-0.54,z-0.36-i.to_f32()*0.46)
+                bone(mut f,47,a,tip,0.116,0.14,dark)
+            }
+        }
+        let ex = x + sign * size * 0.214
+        shape(mut f, 59, ex, y + size * 0.075, z + size * 0.874, size * 0.31, size * 0.13, size * 0.129,
+            eye, 0.0, 0.0, sign * 0.29, 1.0)
+        flare(mut f, ex, y + size * 0.076, z + size * 0.88, size * 0.66, eye, 0.62)
+        bone(mut f,44,joint(ex,y-size*0.086,z+size*0.623),
+            joint(ex+sign*size*(0.062+0.052*std.f32.sin(t)),y-size*0.362,z+size*1.139),size*0.21,size*0.26,0xd4b589)
+        if brute || e.kind == .Elite {
+            let spread: f32 = if e.kind == .Elite { 0.75 } else { 0.31 }
+            shape(mut f, 30, x + sign * size * 0.45, y + size * 0.53, z - size * 0.125,
+                size * 0.4, size * 0.96, size * 0.39, if brute { 0xf3cbae } else { eye }, 0.0, -0.45, -sign * spread, 0.11)
+        }
+    }
+}

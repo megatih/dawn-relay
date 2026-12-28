@@ -1,0 +1,33 @@
+namespace relay
+
+test "infantry stance follows the road and settles when motion stops" {
+    let b = start(0,SaveData {})
+    b.crew = 24
+    let planted: u64 = 0
+    for tick in 0..126 {
+        b.prev_x = b.x
+        if tick>60 && tick<99 { b.x = std.num.min(6.0,b.x+0.21) }
+        march(mut b,if tick<105 { 0.05 } else { 0.0 })
+        for p in b.boots {
+            assert magnitude(p.x)+0.09<=DECK_EDGE && p.lift>=0.0
+            if tick>2 && tick<60 && p.lift == 0.0 && p.before == 0.0 {
+                assert magnitude(p.z-p.pz-0.05)<0.0001 && p.x == p.px
+                planted += 1
+            }
+            if tick>110 { assert p.lift == 0.0 && p.z == p.pz && p.x == p.px }
+        }
+    }
+    assert planted>900
+}
+
+test "the lead drone fires its arc from the visible muzzle" {
+    let b = start(0,SaveData {})
+    b.drones = 1
+    b.tick = 36
+    b.foes.push(Enemy { kind:.Drone,hp:240,x:0.0,z:-9.0 })
+    tactics(mut b)
+    let p = bot_mount(0.0,0.6,0)
+    assert b.traces.len()>0
+    let r = b.traces[0]
+    assert r.from == p.x && r.origin_y == p.y && r.origin_z == p.z
+}

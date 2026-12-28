@@ -1,0 +1,24 @@
+// Native QA driver. Feed the same normalized button/keyboard events used by AppKit.
+priv fn player_input(mut g: GameState,key: InputState) {
+    let prior = g.screen
+    update(mut g,key)
+    let f = RenderFrame { cam:camera(g,key.aspect) }
+    draw(mut f,mut g,key)
+    if g.screen==.Flight && prior!=.Flight && prior!=.Pause { bookmark(mut g) }
+}
+
+priv fn click_at(mut g: GameState,x: f32,y: f32) {
+    player_input(mut g,InputState { x:x/1440.0,y:y/810.0,clicked:1 })
+}
+
+priv fn show_player(mut g: GameState,key: InputState) needs { Platform } {
+    let window = InputState {}
+    assert Platform.next(mut window)!=0
+    let f = RenderFrame { cam:camera(g,key.aspect) }
+    draw(mut f,mut g,key)
+    score_state(mut g,1.0/60.0)
+    Platform.score(g.suite,g.intensity,g.battle.x*0.085)
+    Platform.draw(f.cam,f.objects,f.effects,f.panels,f.labels.view_of(),g.cue,g.extra,0.4,0.6)
+    g.cue = 0
+    g.extra = 0
+}

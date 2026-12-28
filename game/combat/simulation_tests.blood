@@ -1,0 +1,206 @@
+namespace relay
+
+test "steering stays on road and each gate applies once" {
+    let b = start(0, SaveData {})
+    for i in 0..60 { step(mut b, -20.0, false) }
+    assert b.x == -6.0
+    b.gate_z = 2.96
+    step(mut b, -6.0, false)
+    step(mut b, -6.0, false)
+    assert b.crew == 9
+}
+
+test "shields absorb collisions and an empty crew loses" {
+    let b = start(0, SaveData { lab: 2 })
+    b.crew = 1
+    strike(mut b)
+    assert b.shields == 0 && b.crew == 1
+    b.hurt = 0
+    b.hazards.push(Hazard { x: 0.0, width: 1.2, z: 2.98, anchor:2.98,kind:.Obstacle })
+    step(mut b, 0.0, false)
+    assert b.phase == .Lost && reward(b) == 0
+}
+
+test "the nearest target takes fire before the second row" {
+    let b = start(0, SaveData {})
+    b.crew = 1
+    b.foes.push(Enemy { kind: .Drone, x: 0.0, z: -10.0, hp: 5 })
+    b.foes.push(Enemy { kind: .Drone, x: 0.0, z: -1.0, hp: 5 })
+    volley(mut b)
+    assert b.kills == 0 && b.traces[0].z == -1.0
+    for i in 0..3 { advance_shots(mut b) }
+    assert b.kills == 1 && b.foes.len() == 1
+    assert b.foes[0].z == -10.0
+}
+
+test "charged pulse halts moving enemies" {
+    let b = start(0, SaveData {})
+    step(mut b, 0.0, false)
+    b.charge = 100
+    let z = b.foes[0].z
+    step(mut b, 0.0, true)
+    assert b.foes[0].z == z && b.charge == 0
+}
+
+test "runners break a streak and drain only unready pulse energy once" {
+    let b = start(0, SaveData { lab: 3 })
+    b.tick = 2
+    b.charge = 6
+    b.streak = 19
+    for side in [-5.0f32, 5.0f32] {
+        b.foes.push(Enemy { kind: .Drone, x: side, z: 4.87, hp: 20 })
+    }
+    step(mut b, 0.0, false)
+    assert b.streak == 0 && b.escaped == 2 && b.recent.pulse == 6
+    assert b.crew == 6 && b.shields == 2 && b.kills == 0
+    assert b.charge == 0 && b.foes.is_empty() && b.runners.len() == 2
+    b.charge = 100
+    for i in 0..90 { step(mut b, 0.0, false) }
+    assert b.recent.pulse == 0 && b.runners.is_empty() && b.escaped == 2
+    b.foes.push(Enemy { kind: .Elite, x: 5.0, z: 4.87, hp: 60 })
+    step(mut b, 0.0, false)
+    assert b.escaped == 3 && b.charge == 100
+}
+
+test "contact consumes one shield and breaks the streak without counting an escape" {
+    let b = start(0, SaveData { lab: 2 })
+    b.streak = 19
+    for i in 0..3 { b.foes.push(Enemy { kind: .Drone, x: 0.0, z: 2.68, hp: 10 }) }
+    advance_enemies(mut b)
+    assert b.escaped == 0 && b.crew == 6 && b.shields == 0 && b.blocked
+    assert b.hits == 1 && b.streak == 0 && b.sound == cue(23)
+}
+
+test "a streak pays every twenty kills only on victory" {
+    let b = start(0, SaveData {})
+    for i in 0..39 { record_kill(mut b) }
+    assert b.bounty == 5
+    record_kill(mut b)
+    strike(mut b)
+    assert !b.blocked && b.crew == 5 && b.best == 40 && b.streak == 0
+    assert b.bounty == 10 && reward(b) == 0
+    b.phase = .Won
+    assert reward(b) == 85
+}
+
+test "fire originates at each weapon even in wide formations at the road edge" {
+    let b = start(3, SaveData { barracks: 4 })
+    collect(mut b, .Troops)
+    b.x = 6.0
+    b.foes.push(Enemy { kind: .Colossus, x: 5.0, z: -10.0, hp: 32000 })
+    volley(mut b)
+    for i in 1..5 {
+        b.tick = i
+        volley(mut b)
+    }
+    assert b.traces.len() == b.crew
+    for r in b.traces {
+        let pos = station(b.x, b.crew, r.soldier)
+        assert pos.x < 7.0 && r.from == pos.x + 0.33 && r.origin_z == pos.z - 0.87
+    }
+    assert b.traces[0].origin_z < b.traces[2].origin_z
+}
+
+test "simultaneous boosts and damage keep both sounds and feedback" {
+    let b = start(0, SaveData {})
+    collect(mut b, .Shield)
+    strike(mut b)
+    assert b.sound == cue(24) && b.extra == cue(34)
+    assert b.shields == 2 && b.gain_ticks > 0 && b.hurt > 0
+}
+
+test "the center misses both gates and the lit edges count" {
+    for x in [0.0f32, -0.55f32, 0.55f32] {
+        let b = start(0, SaveData {})
+        b.gate_z = 2.95
+        b.x = x
+        step(mut b, x, false)
+        assert b.crew == (if x < 0.0 { 9 } else { 6 })
+        assert b.power == (if x > 0.0 { 14 } else { 10 })
+        if x == 0.0 { assert b.notice_ticks > 0 && b.gain_ticks == 0 }
+    }
+}
+
+test "amber flankers hold their line and reward an intercept" {
+    let b = start(0, SaveData {})
+    b.foes.push(Enemy { kind: .Drone, flank: true, hp: 20, x: 5.86, z: -9.0 })
+    for i in 0..24 { step(mut b, 0.0, false) }
+    assert b.kills == 0 && b.foes[0].x == 5.86
+    for i in 0..45 { step(mut b, 4.25, false) }
+    assert b.kills == 1 && b.escaped == 0
+}
+
+test "an unattended first deployment cannot farm a mission clear" {
+    let b = start(0, SaveData {})
+    for i in 0..7200 { step(mut b, 0.0, false) }
+    assert b.phase == .Lost && b.escaped > 0 && reward(b) == 0
+}
+
+test "surface debris shares road displacement and stops during pulse" {
+    let b = start(1,SaveData {})
+    b.hazards.push(Hazard { kind:.Obstacle,x:0.0,width:1.35,z:-6.0,anchor:-6.0 })
+    for i in 0..30 { step(mut b,0.0,false) }
+    let z = b.hazards[0].z
+    assert magnitude(z+4.5)<0.001
+    b.charge = 100
+    for i in 0..40 { step(mut b,0.0,true) }
+    assert b.hazards[0].z == z && b.hazards[0].dz == 0.0 && b.last_road == b.road
+}
+
+test "a fall gives ninety moving ticks and checks the visible shield once" {
+    let b = start(1,SaveData {})
+    b.crew = 16
+    b.x = 6.0
+    b.shields = 2
+    falling_debris(mut b)
+    b.hazards[0].x = 3.8
+    b.freeze = 1
+    advance_hazards(mut b)
+    b.freeze = 0
+    for i in 0..89 { advance_hazards(mut b) }
+    assert b.shields == 2 && b.hazards[0].warning == 1
+    advance_hazards(mut b)
+    assert b.shields == 1 && b.hazards.len() == 0 && b.bursts.len() == 2 && b.hits == 1
+}
+
+test "siege defense and falling skies create warned drops while moving missions anchor debris" {
+    for mission in [1u64,7,21,24] {
+        let b = start(mission,SaveData {})
+        b.hold = mission == 24
+        b.tick = if mission == 21 { 72 } else { 270 }
+        waves(mut b)
+        let h = b.hazards[0]
+        if mission == 1 {
+            assert h.kind == .Obstacle && h.z == h.anchor+b.road
+        } else {
+            assert h.kind == .Fall && h.warning == 90 && b.sound != 0
+        }
+    }
+}
+
+test "a rock shatters on contact and cannot hit twice" {
+    let b = start(1,SaveData {})
+    b.hazards.push(Hazard { x:0.0,z:2.99,anchor:2.99,kind:.Obstacle,width:1.35 })
+    for i in 0..90 {
+        travel(mut b)
+        advance_hazards(mut b)
+        b.hurt = 0
+    }
+    assert b.hits == 1 && b.hazards.is_empty() && b.bursts[0].stone
+    for i in 0..105 {
+        travel(mut b)
+        advance_hazards(mut b)
+    }
+    assert b.hits == 1 && b.hazards.is_empty()
+}
+
+test "fortress shield protection outlasts the brief camera and HUD response" {
+    let g = new_game(SaveData { lab:4,kit:Kit { shield:7 } })
+    deploy(mut g)
+    let resting = camera(g,1.777778).y
+    strike(mut g.battle)
+    assert g.battle.hurt == 112 && g.battle.impact == 32
+    for i in 0..34 { step(mut g.battle,0.0,false) }
+    assert g.battle.hurt == 78 && g.battle.impact == 0
+    assert camera(g,1.777778).y == resting
+}

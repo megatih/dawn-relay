@@ -1,0 +1,197 @@
+namespace relay
+
+test "old veteran scores survive migration without filling chapter two" {
+    let s = decode_save(r#"{"version":1,"ratings":3074,"cleared":5,"salvage":381,"arsenal":4}"#).unwrap_or(SaveData {})
+    assert s.version == 3 && s.salvage == 381 && s.arsenal == 4
+    assert stars(s, 0, false) == 2 && stars(s, 0, true) == 3 && stars(s, 5, false) == 0
+    assert veteran_open(s, 4) && !veteran_open(s, 5)
+    assert valid(s)
+}
+
+test "builds are connected, swaps transfer bonuses and scrapping returns three quarters" {
+    let s = SaveData { salvage: 1000 }
+    assert !construct(mut s, 0, .Build, 4) && s.salvage == 1000
+    assert construct(mut s, 11, .Build, 5) && support(s.grid, 5) == 2
+    assert construct(mut s, 11, .Upgrade, 0)
+    assert construct(mut s, 11, .Relocate, 1)
+    assert support(s.grid, 5) == 2 && plot_level(s, 1) == 2
+    assert construct(mut s, 1, .Relocate, 8)
+    assert site(s.grid, 1) == 3 && plot_level(s, 8) == 2
+    assert !construct(mut s, 1, .Scrap, 0)
+    assert construct(mut s, 1, .Relocate, 8)
+    assert construct(mut s, 1, .Scrap, 0)
+    assert s.salvage == 958 && valid(s)
+}
+
+test "power deficit cannot remove a loaded reactor" {
+    let s = SaveData { salvage: 2000 }
+    assert construct(mut s, 11, .Build, 10)
+    assert !construct(mut s, 13, .Build, 10)
+    assert construct(mut s, 2, .Build, 4)
+    assert construct(mut s, 13, .Build, 10)
+    let before = s.salvage
+    assert !construct(mut s, 2, .Scrap, 0) && before == s.salvage
+}
+
+test "a turret turns toward its target and repairs after a breach" {
+    let s = SaveData { salvage: 1000 }
+    assert construct(mut s, 1, .Build, 9)
+    let b = start(7, s)
+    b.tick = 6
+    b.foes.push(Enemy { kind: .Drone, hp: 50, x: -3.0, z: -10.0 })
+    field_support(mut b)
+    assert b.traces.len() == 1
+    assert b.mounts[1].last == 6 && b.mounts[1].yaw > 0.0
+    assert b.traces[0].from > tower_x(1) && b.traces[0].origin_z < emplacement_z(1)
+    let foe = b.foes[0]
+    breach(mut b, foe)
+    assert b.down[1] == 540 && b.integrity == 97
+    for i in 0..540 {
+        b.tick += 1
+        field_support(mut b)
+    }
+    assert b.down[1] == 0 && b.traces.len() == 1
+    breach(mut b, foe)
+    let next = start(7, s)
+    assert next.down[1] == 0 && next.integrity == 100
+}
+
+test "an expedition retains the chosen route, carries upgrades and banks once" {
+    let g = new_game(SaveData { cleared: 3, salvage: 88 })
+    let a = route_for(g.save, 0)
+    let b = route_for(g.save, 1)
+    assert a.perk != b.perk && a.risk < b.risk && a.mission != b.mission
+    embark(mut g, 1)
+    let raw = std.json.encode(g.save)
+    let restored = new_game(decode_save(raw).unwrap_or(SaveData {}))
+    assert restored.save.run.route == 2
+    embark(mut restored, 1)
+    assert restored.battle.seed == g.battle.seed && restored.battle.mods == g.battle.mods
+    g.battle.phase = .Won
+    g.battle.power = 35
+    settle(mut g.save, g.battle)
+    assert g.save.run.stage == 1 && g.save.salvage == 88 && valid(g.save)
+    let backup = g.save.clone()
+    let pot = g.save.run.pot
+    embark(mut g, 0)
+    assert g.battle.power == 35 && g.battle.stage == 1
+    g.battle.phase = .Lost
+    settle(mut g.save, g.battle)
+    assert g.save.salvage == 88 && g.save.run.seed == 0
+    bank(mut backup)
+    bank(mut backup)
+    assert backup.salvage == 88 + pot && backup.records == pot && backup.run.stage == 0
+}
+
+priv fn frontier_pilot(b: Simulation) -> f32 {
+    let dest = pilot(b)
+    for e in b.foes {
+        if (boss_unit(e.kind) || e.kind == .Core) && e.z > -17.0 { dest = e.x }
+    }
+    steer_clear(b,dest)
+}
+
+test "both frontier chapters can be won with earned gear" {
+    for mode in 0..2 {
+        let s = SaveData { cleared: 15, arsenal: 4, barracks: 4, lab: 4, salvage: 750,
+            kit: Kit { gun: 5, first: 2, second: 5, shield: 4 } }
+        assert construct(mut s, 11, .Build, 9)
+        assert construct(mut s, 13, .Build, 10)
+        for m in 5..15 {
+            let b = start(m, s)
+            if mode == 1 { veteran_waves(mut b) }
+            for t in 0..10800 {
+                let target = frontier_pilot(b)
+                step(mut b, target, t % 120 == 0)
+                if b.phase != .Running { break }
+            }
+            if b.phase != .Won { dbg("$mode m=$m t=${b.tick} hits=${b.hits} integrity=${b.integrity} cores=${b.destroyed} escapes=${b.escaped} boss=${b.boss_hp}") }
+            assert b.phase == .Won
+        }
+    }
+}
+
+test "a complete patrol preserves upgrades through restarts and auto extracts exactly once" {
+    provide { std.sys.MemFs } {
+        let g = new_game(SaveData { cleared: 5, salvage: 200, arsenal: 4, barracks: 4, lab: 4,
+            kit: Kit { gun: 5, first: 3, second: 5, shield: 2 } })
+        let total: u64 = 200
+        for stage in 0..5 {
+            let choice = stage % 2
+            let previous = g.save.run.mods
+            embark(mut g, choice)
+            assert g.battle.expedition && g.battle.mods != previous && valid(g.save)
+            for t in 0..8200 {
+                let cam = camera(g, 1.77778)
+                let dest = project(cam, frontier_pilot(g.battle), 0.0, 3.0)
+                update(mut g, InputState { moved: 1, elapsed: 1.0 / 60.0, x: dest.x / cam.width,
+                    pulse: if t % 101 == 0 { 1 } else { 0 } })
+                if g.screen == .Report { break }
+            }
+            assert g.battle.phase == .Won && g.dirty && valid(g.save)
+            total += reward(g.battle)
+            assert g.save.cleared == 5 && g.save.depth == stage + 1
+            if stage < 4 { assert g.save.salvage == 200 && g.save.run.pot == total - 200 }
+            write_save("test", g.save)?
+            g = new_game(read_save("test"))
+        }
+        assert g.save.run.seed == 0 && g.save.tier == 2 && g.save.salvage == total
+        assert g.save.records == total - 200 && combinations(g.save) == 10
+    }
+}
+
+test "untouched patrols offer distinct rewards and distinct levels on each fork" (seed: u64) {
+    let s = SaveData { cleared: 3, serial: seed % 2147483647 }
+    for stage in 0..5 {
+        let a = route_for(s, 0)
+        let b = route_for(s, 1)
+        assert a.mission != b.mission && a.perk != b.perk && a.seed != b.seed
+        assert a.mission < 15 && b.mission < 15
+        assert (stage == 4) == (objective(a.mission) == .Boss)
+        assert a.perk < 8 && b.perk < 8
+        assert s.run.mods & cue(a.perk) == 0 && s.run.mods & cue(b.perk) == 0
+        s.run.mods = s.run.mods | cue(a.perk)
+        s.run.seed = a.seed
+        s.run.stage += 1
+    }
+}
+
+test "campaign rewards fund a continuous first run across all three chapters" {
+    let s = SaveData {}
+    for m in 0..15 {
+        if m > 2 { s.kit = Kit { gun: 2, first: 2, second: 3, shield: 1 } }
+        if s.arsenal >= 3 { s.kit.gun = 5 }
+        if s.lab == 4 { s.kit.shield = 4 }
+        if s.barracks == 4 { s.kit.second = 5 }
+        assert valid(s)
+        let b = start(m, s)
+        for t in 0..10200 {
+            let target = frontier_pilot(b)
+            step(mut b, target, t % 110 == 0)
+            if b.phase != .Running { break }
+        }
+        if b.phase != .Won { dbg("m=$m tick=${b.tick} crew=${b.crew} hits=${b.hits} integrity=${b.integrity} cores=${b.destroyed} boss=${b.boss_hp}") }
+        assert b.phase == .Won
+        award(mut s, b)
+        if m == 6 {
+            assert construct(mut s, 11, .Build, 9)
+            assert construct(mut s, 13, .Build, 10)
+        }
+        for i in 0..3 {
+            if level(s, i) < 4 && cost(level(s, i)) <= s.salvage {
+                assert upgrade(mut s, i)
+            }
+        }
+    }
+    assert s.cleared == 15
+}
+
+test "the last veteran medal and a full expedition journal reload without losing low bits" {
+    let s = SaveData { cleared: 15, version: 2, ratings: (1u64 << 60) - 1, pairs: 0, discoveries: 255 }
+    for i in 0..8 {
+        for j in (i + 1)..8 { s.pairs = s.pairs | cue(i * 8 + j) }
+    }
+    let loaded = decode_save(std.json.encode(s)).unwrap_or(SaveData {})
+    assert loaded.ratings == 1073741823 && loaded.veteran_stars == 1073741823 && loaded.pairs == s.pairs
+    assert stars(loaded, 0, false) == 3 && stars(loaded, 14, true) == 3 && combinations(loaded) == 28
+}

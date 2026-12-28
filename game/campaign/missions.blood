@@ -1,0 +1,91 @@
+namespace relay
+
+@derive(Copy, Eq)
+priv enum Objective { Advance, Escort, Intercept, Siege, Sabotage, Boss }
+
+priv fn objective(m: u64) -> Objective {
+    match m {
+        4 | 9 | 14 | 19 | 24 => .Boss,
+        5 | 11 | 16 | 23 => .Escort,
+        7 | 13 | 18 => .Siege,
+        6 | 10 | 17 | 22 => .Sabotage,
+        8 | 12 | 21 => .Intercept,
+        _ => .Advance,
+    }
+}
+
+priv fn mission_name(m: u64) -> str {
+    match m {
+        0 => "First Light", 1 => "Dust Crossing", 2 => "Crystal Rift", 3 => "Blackout",
+        4 => "The Last Relay", 5 => "Storm Coast", 6 => "Iron Foundry", 7 => "Colony Under Siege",
+        8 => "Ashfall", 9 => "The Excavation", 10 => "Frozen Orbit", 11 => "Flooded Metropolis",
+        12 => "The Long Night", 13 => "Last Stand", 14 => "Heart of the Swarm",
+        15 => "Thunderhead", 16 => "Broken Convoy", 17 => "The Shipyard", 18 => "Siege of Meridian",
+        19 => "Iron Cathedral", 20 => "Bioluminescence", 21 => "Falling Skies", 22 => "The Infestation",
+        23 => "Final Evacuation", _ => "World Eater",
+    }
+}
+
+priv fn boss_name(m: u64) -> str {
+    match m { 4 => "HIVE COLOSSUS", 9 => "SIEGE LEVIATHAN", 19 => "IRON CATHEDRAL", 24 => "WORLD EATER", _ => "SWARM QUEEN" }
+}
+
+priv fn chapter(m: u64) -> str {
+    match m / 5 { 0 => "First Contact", 1 => "The Broken Frontier", 2 => "Beyond the Relay", 3 => "The Iron Horizon", _ => "Into the Abyss" }
+}
+
+priv fn veteran_open(s: SaveData, m: u64) -> bool { s.cleared >= (m / 5 + 1) * 5 }
+
+priv fn mission_number(m: u64) -> str {
+    if m < 9 { "0${m + 1}" } else { "${m + 1}" }
+}
+
+@derive(Copy, std.Json)
+priv struct Kit {
+    gun: u64 = 0
+    first: u64 = 0
+    second: u64 = 0
+    third: u64 = 0
+    heavy: u64 = 0
+    shield: u64 = 0
+}
+
+priv fn needs_level(tab: u64, i: u64) -> u64 {
+    if tab == 0 { return if i < 8 { 1 + i / 2 } else { 1 + (i - 8) / 2 + (i - 8) % 2 } }
+    if tab == 3 { return if i < 5 { std.num.max(1,i) } else { i - 3 } }
+    if tab == 5 { return i + 1 }
+    if i < 6 { std.num.max(2,i) - 1 } else { i - 5 }
+}
+
+priv fn compatible(k: Kit) -> bool {
+    k.gun < 14 && k.shield < 8 && k.heavy < 3 && k.first < 10 && k.second < 10 && k.third < 10 &&
+        (k.first == 0 || (k.first != k.second && k.first != k.third)) && (k.second == 0 || k.second != k.third)
+}
+
+priv fn kit_valid(s: SaveData) -> bool {
+    let k = s.kit
+    compatible(k) && needs_level(0,k.gun) <= s.arsenal && needs_level(3,k.shield) <= s.lab &&
+        needs_level(5,k.heavy) <= s.lab && needs_level(1,k.first) <= s.barracks &&
+        needs_level(1,k.second) <= s.barracks && (k.third == 0 || s.barracks == 4)
+}
+
+@derive(std.Json)
+priv struct Journey {
+    seed: u64 = 0
+    stage: u64 = 0
+    pot: u64 = 0
+    crew: u64 = 0
+    power: u64 = 0
+    shields: u64 = 0
+    mods: u64 = 0
+    kit: Kit = Kit {}
+    route: u64 = 0
+    pool: u64 = 0
+}
+
+priv fn journey_valid(s: SaveData) -> bool {
+    let r = s.run
+    s.serial <= 2147483647 && s.depth <= 5 && s.tier >= 1 && s.tier <= 10 && s.records <= 1000000000 &&
+        r.seed <= 2147483647 && r.stage < 5 && r.pot <= 1000000000 && r.crew <= 24 && r.shields <= 100 &&
+        r.power <= 200 && r.mods < 65536 && r.route <= 2 && compatible(r.kit) && r.pool <= 2 && (r.stage == 0 || (r.crew > 0 && r.power >= 10 && r.seed > 0))
+}

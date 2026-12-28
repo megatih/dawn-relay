@@ -1,0 +1,141 @@
+namespace relay
+
+// A gate reports the transaction at the instant it is taken. Later damage,
+// timer decay or other pickups cannot change the receipt.
+@derive(Copy)
+priv struct GateReward {
+    before: u64 = 0
+    after: u64 = 0
+    extra_crew: u64 = 0
+    total: u64 = 0
+    job: u64 = 0
+    restored: bool = false
+}
+
+priv fn bonus_value(b: Simulation, kind: Bonus) -> u64 {
+    match kind {
+        .Troops => b.crew, .Power => b.power+b.training, .Shield => b.shields,
+        .Cargo => b.cargo, .Rapid => b.haste, .Explosive => b.blast,
+        .Pierce => b.pierce, .Overdrive | .Specialist => b.overdrive,
+    }
+}
+
+priv fn roster_position(b: Simulation, x: f32, i: u64) -> Station {
+    let p = station(x,b.crew,i)
+    p.x += b.gunners[i].shift_x
+    p.z += b.gunners[i].shift_z
+    p
+}
+
+// Preserve identity, weapons, march and cooldown as survivors close ranks.
+priv fn casualty(mut b: Simulation, victim: u64) {
+    let job = b.gunners[victim].job
+    b.lost_job = job
+    if job != 0 {
+        b.missing.push(job)
+        inform(mut b,"${role_name(job)} lost")
+    }
+    let last = b.crew-1
+    for i in 0..last {
+        let old = if i < victim { i } else { i+1 }
+        let from = roster_position(b,b.x,old)
+        let to = station(b.x,last,i)
+        let g = b.gunners[old].clone()
+        g.shift_x = from.x-to.x
+        g.shift_z = from.z-to.z
+        b.gunners[i] = move g
+        b.boots[i*2] = b.boots[old*2]
+        b.boots[i*2+1] = b.boots[old*2+1]
+    }
+    b.next_crew += 1
+    b.gunners[last] = Gunner { identity:b.next_crew,ready:b.tick+6 }
+    b.crew = last
+    b.command = false
+    for i in 0..last { if b.gunners[i].job == 9 { b.command = true } }
+}
+
+priv fn specialist(mut b: Simulation) -> u64 {
+    let job: u64 = 0
+    if !b.missing.is_empty() {
+        job = b.missing[0]
+        for i in 1..b.missing.len() { b.missing[i-1] = b.missing[i] }
+        b.missing.truncate(b.missing.len()-1)
+    } else if b.kit.first == 0 && b.kit.second != 2 && b.kit.third != 2 {
+        b.kit.first = 2
+        job = 2
+    } else if b.kit.second == 0 && b.kit.third != 3 && b.kit.first != 3 {
+        b.kit.second = 3
+        job = 3
+    } else { b.overdrive = std.num.max(600,b.overdrive) }
+    b.crew = std.num.min(24,b.crew+1)
+    if job != 0 {
+        for i in 0..b.crew {
+            if b.gunners[i].job != 0 { continue }
+            b.gunners[i].job = job
+            b.gunners[i].spin = 0
+            b.gunners[i].ready = b.tick
+            break
+        }
+    }
+    job
+}
+
+priv fn emblem(kind: Bonus) -> u64 {
+    match kind {
+        .Troops => 0, .Power => 1, .Shield => 2, .Cargo => 3, .Rapid => 4,
+        .Explosive => 5, .Pierce => 6, .Specialist => 7, .Overdrive => 8,
+    }
+}
+
+priv fn collect(mut b: Simulation, kind: Bonus) {
+    let count = b.crew
+    let r = GateReward { before:bonus_value(b,kind), restored:kind == .Specialist && !b.missing.is_empty() }
+    match kind {
+        .Troops => b.crew = std.num.min(24, b.crew + 3),
+        .Power => b.power += 4,
+        .Shield => b.shields += 3,
+        .Cargo => b.cargo += 35,
+        .Rapid => b.haste = std.num.max(780, b.haste),
+        .Explosive => b.blast = std.num.max(780, b.blast),
+        .Pierce => b.pierce = std.num.max(900, b.pierce),
+        .Overdrive => b.overdrive = std.num.max(540, b.overdrive),
+        .Specialist => r.job = specialist(mut b),
+    }
+    r.after = bonus_value(b,kind)
+    r.extra_crew = b.crew-count
+    r.total = b.crew
+    b.receipt = r
+    b.gates += 1
+    b.gain_ticks = 66
+    b.gain = kind
+    b.extra = b.extra | cue(32+emblem(kind))
+}
+
+priv fn seconds_text(ticks: u64) -> str {
+    let tenths = (ticks+3)/6
+    if ticks > 0 && tenths == 0 { return "<0.1s" }
+    if tenths%10 == 0 { "${tenths/10}s" } else { "${tenths/10}.${tenths%10}s" }
+}
+
+priv fn reward_text(b: Simulation) -> str {
+    let r = b.receipt
+    let delta = r.after-r.before
+    let gain = if delta == 0 { "MAX" } else { "+$delta" }
+    match b.gain {
+        .Troops => "CREW  $gain   ·   ${r.after}/24",
+        .Power => "DAMAGE  $gain   ·   ${r.after}",
+        .Shield => "SHIELD  $gain   ·   ${r.after}",
+        .Cargo => "SALVAGE  $gain   ·   ${r.after}",
+        _ => {
+            let extra = if r.extra_crew == 0 { "" } else { "   +1 CREW" }
+            if r.job != 0 {
+                let action = if r.restored { "restored" } else { "joined" }
+                return "${role_name(r.job)} $action$extra   ·   ${r.total}/24"
+            }
+            let name = if b.gain == .Specialist { "DOUBLE DMG" } else { bonus_title(b.gain) }
+            let time = if delta == 0 { "MAX" } else { "+${seconds_text(delta)}" }
+            let total = if r.after>36000 { "STAGE" } else { seconds_text(r.after) }
+            if r.extra_crew>0 { "$name $time · $total   +1 · ${r.total}/24" } else { "$name  $time   ·   $total" }
+        },
+    }
+}

@@ -1,0 +1,145 @@
+namespace relay
+
+priv fn tap(mut g: GameState, aspect: f32, x: f32, y: f32) {
+    let c = camera(g, aspect)
+    let f = RenderFrame { cam: c }
+    draw(mut f, mut g, InputState { aspect, x: x / c.width, y: y / c.height, clicked: 1 })
+}
+
+test "build and move with the pointer without touching the deployment controls" {
+    for a in [1.5f32, 1.777778f32, 2.24f32] {
+        let g = new_game(SaveData { salvage: 1000 })
+        let c = camera(g, a)
+        tap(mut g, a, c.width * 0.5 - 200.0, 111.0)
+        assert g.screen == .Build
+        let cam = camera(g, a)
+        for i in 0..15 {
+            let v = plot_pos(i)
+            let p = project(cam, v.x, 0.4, v.z)
+            assert p.x > 40.0 && p.x < cam.width - 380.0 && p.y < cam.height - 118.0
+            tap(mut g, a, p.x, p.y + 33.0)
+            assert g.plot == i
+        }
+        let v = plot_pos(11)
+        let p = project(cam, v.x, 0.4, v.z)
+        tap(mut g, a, p.x, p.y)
+        tap(mut g, a, c.width - 160.0, c.height * 0.5 + 280.0)
+        assert site(g.save.grid, 11) == 9 && g.save.salvage == 935 && g.dirty
+        tap(mut g, a, c.width - 160.0, c.height * 0.5 + 71.0)
+        assert g.moving
+        let other = plot_pos(13)
+        let q = project(cam, other.x, 0.4, other.z)
+        tap(mut g, a, q.x, q.y)
+        assert site(g.save.grid, 13) == 9 && !g.moving && g.save.salvage == 935
+    }
+}
+
+test "locked chapters do not deploy and loadout selections persist into a route" {
+    let a: f32 = 1.777778
+    let g = new_game(SaveData {})
+    let c = camera(g, a)
+    let x = c.width * 0.5
+    tap(mut g, a, x + 182.0, c.height - 66.0)
+    assert g.mission == 5
+    tap(mut g, a, c.width - 120.0, c.height - 70.0)
+    assert g.screen == .Colony
+    tap(mut g, a, x - 183.0, c.height - 66.0)
+    tap(mut g, a, x, 115.0)
+    assert g.screen == .Loadout
+    tap(mut g, a, x - 340.0, c.height * 0.5 - 88.0)
+    assert g.save.kit.gun == 1
+    tap(mut g, a, x - 340.0, c.height * 0.5 + 13.0)
+    assert g.save.kit.gun == 1
+    update(mut g, InputState { pause: 1 })
+    tap(mut g, a, x + 210.0, 113.0)
+    assert g.screen == .Colony
+    g.save.cleared = 3
+    tap(mut g, a, x + 210.0, 113.0)
+    assert g.screen == .Routes
+    tap(mut g, a, x - 235.0, c.height * 0.5 + 66.0)
+    assert g.screen == .Flight && g.battle.expedition && g.battle.kit.gun == 1
+}
+
+test "adjacent facilities in the back row have distinct upgrade targets" {
+    for aspect in [1.5f32, 1.777778f32, 2.24f32] {
+        let s = SaveData { salvage: 1000 }
+        assert construct(mut s, 12, .Relocate, 2)
+        assert construct(mut s, 6, .Relocate, 1)
+        assert construct(mut s, 8, .Relocate, 3)
+        let g = new_game(s)
+        for i in 0..3 {
+            g.screen = .Colony
+            let anchor = badge_at(camera(g,aspect),i+1)
+            tap(mut g,aspect,anchor.x,anchor.y)
+            assert g.screen == .Facility && g.selected == i
+        }
+    }
+}
+
+test "range trials preserve equipment, campaign awards and salvage" {
+    let g = new_game(SaveData {})
+    let prior = std.json.encode(g.save)
+    let a: f32 = 1.777778
+    tap(mut g,a,720.0,115.0)
+    tap(mut g,a,593.0,574.0)
+    assert g.audition.gun == 13 && g.save.kit.gun == 0
+    tap(mut g,a,923.0,650.0)
+    assert g.battle.range_mode && g.screen == .Flight && g.battle.kit.gun == 13
+    for n in 0..600 { update(mut g,InputState { elapsed:1.0/60.0 }) }
+    update(mut g,InputState { pause:1 })
+    assert g.screen == .Loadout && std.json.encode(g.save) == prior && !g.dirty
+}
+
+test "all 25 construction plots can be selected on compact and widescreen windows" {
+    for a in [1.5f32,1.777778f32,2.24f32] {
+        let g = new_game(SaveData { cleared:12,salvage:1000 })
+        g.screen = .Build
+        let c = camera(g,a)
+        for p in 0..25 {
+            let v = plot_pos(p)
+            let aim = project(c,v.x,0.4,v.z)
+            tap(mut g,a,aim.x,aim.y+33.0)
+            assert g.plot == p
+        }
+    }
+}
+
+test "all colony badges fit between controls at every expansion and select their exact plot" {
+    for cleared in [0u64,3,8] {
+        let g = new_game(SaveData { cleared })
+        for i in 0..plots(g.save) {
+            if site(g.save.grid,i) == 0 { set_plot(mut g.save.grid,i,4,1+i%4) }
+        }
+        assert valid(g.save)
+        for a in [1.5f32,1.777778,2.24] {
+            for tick in 0..45 {
+                g.time = tick.to_f32()
+                let c = camera(g,a)
+                for i in 0..plots(g.save) {
+                    let q = badge_at(c,i)
+                    assert q.x >= 42.0 && q.x+42.0 < c.width && q.y >= 201.0 && q.y+16.0 < c.height-195.0
+                    for j in 0..i {
+                        let other = badge_at(c,j)
+                        assert magnitude(q.x-other.x)>84.0 || magnitude(q.y-other.y)>28.0
+                    }
+                    if tick == 0 {
+                        tap(mut g,a,q.x,q.y)
+                        assert g.plot == i && (g.screen == .Facility || g.screen == .Build)
+                        g.screen = .Colony
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "vacant pads open construction and the fixed Relay opens its power details" {
+    let g = new_game(SaveData {})
+    for i in [11u64,13,7] {
+        let p = plot_pos(i)
+        let spot = project(camera(g,1.777778),p.x,0.4,p.z)
+        tap(mut g,1.777778,spot.x,spot.y)
+        assert g.screen == .Build && g.plot == i
+        update(mut g,InputState { pause:1 })
+    }
+}

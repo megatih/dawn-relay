@@ -1,0 +1,91 @@
+pub fn main() -> u8 {
+    provide { Platform, std.sys.Host } {
+        if Platform.open() != 0 { return 1 }
+        prepare_audio()
+        let input = InputState {}
+        for n in 0..(if MOVIE { 12u64 } else if FALL { 5u64 } else { 20u64 }) {
+            let g = new_game(SaveData { cleared:25,lab:4,arsenal:4,barracks:4,
+                kit:Kit { gun:5,shield:6,first:2,second:4,third:6 } })
+            let id = if MOVIE && n < 10 { n/2 } else { n%5 }
+            g.mission = id*5+4
+            let live = if FALL { true } else if MOVIE { n<10 && n%2 == 1 } else { n>=10 && n<15 }
+            let critters = if MOVIE { n>=10 } else { n>=15 }
+            deploy(mut g)
+            if live {
+                g.fade = 0.0
+                g.battle.tick = length_ticks(g.battle)-1
+                g.battle.shields = 18
+                g.battle.power = 21
+            } else {
+                let b = start(g.mission,g.save)
+                b.hold = true
+                if critters {
+                    for j in 0..3 {
+                        let k = match id { 0 => j,1 => 12+j,2 => 16+j,3 => 4+j,_ => 9+j }
+                        b.foes.push(Enemy { kind:specimen(k),x:(if MOVIE { 4.58 } else { 3.4 })*(j.to_f32()-1.0),z:-20.0,hp:90000 })
+                    }
+                } else {
+                    b.boss_hp = boss_health(b)
+                    b.foes.push(Enemy { kind:specimen(20+id),x:0.0,z:-33.0,hp:b.boss_hp })
+                }
+                g.battle = move b
+            }
+            let duration = if FALL { 263u64 } else if MOVIE { if live { 300u64 } else if critters { 125u64 } else { 219u64 } }
+                else if live { 189u64 } else if critters { 117u64 } else { 181u64 }
+            for i in 0..duration {
+                if live {
+                    g.target = 3.36*std.f32.sin(i.to_f32()*0.013)
+                    update(mut g,InputState { elapsed:1.0/60.0,priority:if i == 36 { 1 } else { 0 } })
+                } else {
+                    g.battle.tick += 1
+                    advance_enemies(mut g.battle)
+                    for e in mut g.battle.foes {
+                        walk(mut e,0.0)
+                    }
+                }
+                if FALL {
+                    if i == 189 {
+                        for enemy in mut g.battle.foes {
+                            if boss_unit(enemy.kind) { enemy.hp = 0 }
+                        }
+                        resolve_kills(mut g.battle)
+                    }
+                    if i != 189 && i != 207 && i != 220 && i != 230 && i != 262 { continue }
+                } else if !MOVIE && i+1 != duration || MOVIE && critters && i < 26 { continue }
+                if Platform.next(mut input) == 0 { return 1 }
+                let f = RenderFrame { cam:camera(g,1.777778) }
+                if live {
+                    draw(mut f,mut g,InputState { elapsed:1.0/60.0 })
+                } else {
+                    let e = g.battle.foes[0]
+                    let a = if MOVIE { (if critters { 0.16 } else if id == 2 { 0.45 } else { 0.77 })*std.f32.cos(i.to_f32()*0.0144) } else if n < 5 { 0.31 } else { 1.037 }
+                    let radius: f32 = if MOVIE && critters { 12.6 } else if critters { 10.2 } else if MOVIE { 15.65 } else { 14.53 }
+                    let px = if critters { 0.0 } else { e.x }
+                    let pz = if MOVIE && critters && id == 1 { e.z } else if critters { g.battle.foes[1].z } else { e.z-0.54 }
+                    f.cam.x = px+std.f32.sin(a)*radius
+                    f.cam.y = if critters { 2.38 } else if id == 2 { 6.4 } else { 5.66 }
+                    f.cam.z = pz+std.f32.cos(a)*radius
+                    f.cam.yaw = a
+                    f.cam.lens = if critters { 2.48 } else { 2.65 }
+                    f.cam.pitch = if critters { 0.141 } else if id == 2 { 0.18 } else { 0.211 }
+                    let biome_id: u64 = if MOVIE && id == 2 { 5 } else { 1 }
+                    f.cam.biome = biome_id.to_f32()
+                    environment(mut f,biome_id,0.0)
+                    road(mut f,biome_id,0.0)
+                    for actor in g.battle.foes { alien(mut f,actor,false,false,0.0) }
+                    if MOVIE {
+                        let title = if critters { "GROUND MOVEMENT" } else { boss_name(g.mission) }
+                        rect(mut f,32.0,31.0,315.0,54.0,0x06131e,0.89,9.0)
+                        label(mut f,53.0,57.0,title,20.0,0xc0efe2,4,0)
+                    }
+                }
+                score_state(mut g,1.0/60.0)
+                Platform.score(g.suite,g.intensity,0.0)
+                Platform.draw(f.cam,f.objects,f.effects,f.panels,f.labels.view_of(),g.cue,g.extra,0.4,0.6)
+                g.cue = 0
+                g.extra = 0
+            }
+        }
+    }
+    0
+}

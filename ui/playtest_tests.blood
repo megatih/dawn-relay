@@ -1,0 +1,95 @@
+namespace relay
+
+test "a locked specialist trial deploys the previewed role from the first frame" {
+    let g = new_game(SaveData {})
+    let saved = std.json.encode(g.save)
+    tap(mut g,1.777778,720.0,115.0)
+    tap(mut g,1.777778,545.0,182.0)
+    tap(mut g,1.777778,321.0,574.0)
+    assert g.audition.third==6 && g.save.kit.third==0
+    tap(mut g,1.777778,923.0,650.0)
+    assert g.battle.range_mode && g.battle.kit.third==6
+    assert active_bots(g.battle)==2 && g.battle.gunners[2].job==6
+    for i in 0..360 { update(mut g,InputState { elapsed:1.0/60.0 }) }
+    assert active_bots(g.battle)==2
+    menu_input(mut g,InputState { pause:1 })
+    assert g.screen==.Loadout && std.json.encode(g.save)==saved
+}
+
+test "the range keeps six crew and the selected shield during the approach" {
+    let g = new_game(SaveData { cleared:15,barracks:4,lab:4 })
+    tap(mut g,1.777778,720.0,115.0)
+    tap(mut g,1.777778,923.0,650.0)
+    let initial = g.battle.crew
+    let shield = g.battle.shields
+    for i in 0..LEAD+1 { update(mut g,InputState { elapsed:1.0/60.0 }) }
+    assert g.battle.crew==6 && initial==g.battle.crew
+    assert shield==g.battle.shields
+}
+
+test "a duplicate specialist marked USED cannot be loaded into a second slot" {
+    let g = new_game(SaveData { barracks:4,kit:Kit { first:6 } })
+    tap(mut g,1.777778,720.0,115.0)
+    tap(mut g,1.777778,450.0,182.0)
+    tap(mut g,1.777778,321.0,574.0)
+    assert g.tab==2 && g.save.kit.second==0
+    tap(mut g,1.777778,923.0,650.0)
+    assert compatible(g.battle.kit) && active_bots(g.battle)==2
+}
+
+test "all 55 armory entries launch the selected trial and preserve equipment on exit" {
+    let tabs = [0u64,1,2,4,3,5]
+    for n in 0..6 {
+        let t = tabs[n]
+        let count: u64 = match t { 0 => 14, 3 => 8, 5 => 3, _ => 10 }
+        for i in 0..count {
+            let g = new_game(SaveData {})
+            tap(mut g,1.777778,720.0,115.0)
+            tap(mut g,1.777778,260.0+n.to_f32()*95.0,192.0)
+            tap(mut g,1.777778,315.0+(i/7).to_f32()*288.0,268.0+(i%7).to_f32()*51.0)
+            assert g.tab==t && slot(g.audition,t)==i
+            let saved = std.json.encode(g.save)
+            tap(mut g,1.777778,923.0,650.0)
+            assert g.battle.range_mode && slot(g.battle.kit,t)==i
+            for j in 0..3 { assert g.battle.gunners[j].job==role(g.battle.kit,j) }
+            assert g.battle.shields==if t==3 && i==7 { 7u64 } else { 4 }
+            menu_input(mut g,InputState { pause:1 })
+            assert g.screen==.Loadout && std.json.encode(g.save)==saved
+        }
+    }
+}
+
+test "a crossing squad reveals the deck without hiding the opposite lane" {
+    assert mount_fade(0.0,0,0.0)==0.0
+    assert mount_fade(0.0,6,0.0)>0.9
+    assert mount_fade(0.0,6,tower_x(1))==0.0
+    assert mount_fade(0.0,24,tower_x(1))>0.8
+    assert mount_fade(4.96,24,tower_x(4))>0.9
+    assert mount_fade(4.96,24,tower_x(0))==0.0
+}
+
+test "sabotage briefings and counters distinguish extraction from extra targets" {
+    assert mission_orders(6,false)=="Destroy four marked power cores"
+    assert mission_orders(17,true)=="Shoot down two deployment ships"
+    assert mission_orders(16,true)=="Recover one stranded vehicle"
+    assert objective_count(1,2)=="1/2"
+    assert objective_count(4,4)=="4 ✓"
+    assert objective_count(5,4)=="5 ✓"
+}
+
+test "charged abilities remain on standby until approach ends for pointer and keyboard" {
+    let g = new_game(SaveData {})
+    tap(mut g,1.777778,720.0,115.0)
+    tap(mut g,1.777778,923.0,650.0)
+    tap(mut g,1.777778,810.0,682.0)
+    tap(mut g,1.777778,1230.0,746.0)
+    update(mut g,InputState { heavy:1,pulse:1 })
+    assert !g.pulse && g.battle.heavy==100 && g.battle.zones.is_empty()
+    for i in 0..LEAD+1 { update(mut g,InputState { elapsed:1.0/60.0 }) }
+    assert g.battle.freeze==0
+    tap(mut g,1.777778,810.0,682.0)
+    tap(mut g,1.777778,1230.0,746.0)
+    assert g.battle.heavy==0 && !g.battle.zones.is_empty() && g.pulse
+    update(mut g,InputState { elapsed:1.0/60.0 })
+    assert g.battle.freeze>0
+}

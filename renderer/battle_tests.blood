@@ -1,0 +1,79 @@
+namespace relay
+
+test "road lamps and chevrons follow the same slabs through successive wraps" {
+    let cam = camera(new_game(SaveData {}), 1.777778)
+    for n in 1..=9 {
+        let a = RenderFrame { cam }
+        let b = RenderFrame { cam }
+        let boundary = n.to_f32() * 4.0
+        let delta: f32 = if n % 2 == 0 { 0.12 } else { 0.49 }
+        road(mut a, 1, boundary - 0.04)
+        road(mut b, 1, boundary - 0.04 + delta)
+        let count: u64 = 0
+        for lamp_head in a.objects {
+            if lamp_head.y != 1.8 || lamp_head.z < -64.0 || lamp_head.z > 8.0 { continue }
+            let z = lamp_head.z + delta
+            let parts: u64 = 0
+            let marks: u64 = 0
+            let glows: u64 = 0
+            for part in b.objects {
+                if part.x == lamp_head.x && magnitude(part.z - z) < 0.001 { parts += 1 }
+                if part.x * lamp_head.x > 0.0 && part.y == 0.034 &&
+                    part.z > z - 0.001 && part.z < z + 0.761 { marks += 1 }
+            }
+            for glow in b.effects {
+                if glow.x == lamp_head.x && magnitude(glow.z - z - 0.34) < 0.001 { glows += 1 }
+            }
+            assert parts == 4 && marks == 3 && glows == 1
+            count += 1
+        }
+        assert count == 12
+    }
+}
+
+test "camera and actors move between ticks and a pulse holds the last enemy pose" {
+    let g = new_game(SaveData {})
+    deploy(mut g)
+    g.battle.tick = 4
+    g.battle.foes.push(Enemy { kind: .Drone, x: 3.0, z: -12.0, hp: 100 })
+    g.battle.hazards.push(Hazard { x: 0.0, z: -9.0, width: 1.0 })
+    update(mut g, InputState { elapsed: 1.5 / 60.0, right: 1 })
+    let cam = camera(g, 1.777778)
+    assert magnitude(cam.x - 0.105 * 0.21) < 0.0001
+    let f = RenderFrame { cam }
+    let e = g.battle.foes[0]
+    alien(mut f, e, false, false, 0.5)
+    assert magnitude(f.objects[0].x - (3.0 + e.x) * 0.5) < 0.0001
+    assert magnitude(f.objects[0].z - (e.z - 12.0) * 0.5) < 0.0001
+    assert magnitude(g.battle.hazards[0].dz - 0.29) < 0.0001
+    g.battle.charge = 100
+    step(mut g.battle, 0.0, true)
+    assert g.battle.hazards[0].dz == 0.0
+    f.objects.clear()
+    alien(mut f, g.battle.foes[0], true, false, 0.95)
+    assert f.objects[0].x == e.x && f.objects[0].z == e.z
+}
+
+test "burst detail recovers after sustained frame pressure and preserves the impact" {
+    let f = RenderFrame { cam: camera(new_game(SaveData {}), 1.777778) }
+    let burst = Burst { x: 1.0, z: -6.0, color: 0xffbd53 }
+    f.pressure = frame_pressure(0.0, 0.033)
+    shatter(mut f, burst, 0.0)
+    assert f.objects.len() == 6 && f.effects.len() == 16
+    let first = f.objects[0]
+    let radius = f.effects[1].w
+    let glow = f.effects[3].glow
+    for i in 0..5 { f.pressure = frame_pressure(f.pressure, 0.033) }
+    f.objects.clear()
+    f.effects.clear()
+    shatter(mut f, burst, 0.0)
+    assert f.objects.len() == 3 && f.effects.len() == 11
+    assert f.effects[1].w == radius && f.effects[3].glow == glow
+    for i in 0..100 { f.pressure = frame_pressure(f.pressure, 1.0 / 60.0) }
+    f.objects.clear()
+    f.effects.clear()
+    shatter(mut f, burst, 0.5)
+    assert f.objects.len() == 6 && f.effects.len() == 16
+    assert f.objects[0].yaw == first.yaw && f.objects[0].roll > first.roll
+    assert f.effects[1].w > radius
+}

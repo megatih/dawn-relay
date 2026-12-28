@@ -1,0 +1,111 @@
+namespace relay
+
+// Shared with the Metal vertex functions. One instance is three 16-byte rows.
+@repr(C)
+@derive(Copy)
+priv struct Instance {
+    x: f32, y: f32, z: f32, kind: u32
+    w: f32, h: f32, d: f32, yaw: f32
+    pitch: f32, roll: f32, color: u32, glow: f32
+}
+
+@repr(C)
+@derive(Copy)
+priv struct Camera {
+    x: f32, y: f32, z: f32, yaw: f32
+    pitch: f32, lens: f32, aspect: f32, time: f32
+    biome: f32, width: f32, height: f32, shimmer: f32
+}
+
+@repr(C)
+@derive(Copy)
+priv struct Panel {
+    x: f32, y: f32, w: f32, h: f32
+    color: u32, opacity: f32, radius: f32, angle: f32
+    size: f32, style: u32, align: u32, pad: u32 = 0
+}
+
+priv struct RenderFrame {
+    cam: Camera
+    detail: f32 = 1.0
+    quiet: bool = false
+    hot: bool = false
+    overview: bool = false
+    assembly: u64 = 25
+    blend: f32 = 1.0
+    rise: f32 = 0.0
+    pressure: f32 = 0.0
+    objects: Vec<Instance> = []
+    effects: Vec<Instance> = []
+    panels: Vec<Panel> = []
+    labels: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+// Ignore an isolated late presentation. Repeated misses shrink only the
+// secondary fragments, then bring them back over the next second of smooth play.
+priv fn frame_pressure(previous: f32, elapsed: f32) -> f32 {
+    bounded(previous + (if elapsed > 0.024 { 0.22 } else { -elapsed * 0.66 }), 0.0, 1.0)
+}
+
+priv fn shape(mut f: RenderFrame, kind: u32, x: f32, y: f32, z: f32, w: f32, h: f32, d: f32,
+    color: u32, yaw: f32, pitch: f32, roll: f32, glow: f32) {
+    let geometry: u32 = match kind { 1 => 34, 2 => 35, 5 => 33, 9 => 36, _ => kind }
+    f.objects.push(Instance { kind:geometry, x, y, z, w, h, d, color, yaw, pitch, roll, glow })
+}
+
+priv fn box(mut f: RenderFrame, x: f32, y: f32, z: f32, w: f32, h: f32, d: f32, color: u32) {
+    let mesh: u32 = if w > 0.094 && h > 0.11 && d > 0.08 && w < 8.0 && d < 8.0 { 65 } else { 0 }
+    shape(mut f, mesh, x, y, z, w, h, d, color, 0.0, 0.0, 0.0, 0.0)
+}
+
+priv fn lamp(mut f: RenderFrame, x: f32, y: f32, z: f32, w: f32, h: f32, d: f32, color: u32) {
+    shape(mut f, 0, x, y, z, w, h, d, color, 0.0, 0.0, 0.0, 1.0)
+}
+
+priv fn drum(mut f: RenderFrame, x: f32, y: f32, z: f32, w: f32, h: f32, color: u32) {
+    shape(mut f, 71, x, y, z, w, h, w, color, 0.3927, 0.0, 0.0, 0.0)
+}
+
+priv fn ring(mut f: RenderFrame, x: f32, y: f32, z: f32, w: f32, h: f32, color: u32) {
+    shape(mut f, 5, x, y, z, w, h, w, color, 0.0, 0.0, 0.0, 1.0)
+}
+
+@derive(Copy)
+priv struct Point { x: f32, y: f32 }
+
+priv fn project(c: Camera, x: f32, y: f32, z: f32) -> Point {
+    let dx = x - c.x
+    let dy = y - c.y
+    let dz = z - c.z
+    let side = std.f32.cos(c.yaw) * dx - std.f32.sin(c.yaw) * dz
+    let back = std.f32.sin(c.yaw) * dx + std.f32.cos(c.yaw) * dz
+    let depth = -std.f32.sin(c.pitch) * dy - std.f32.cos(c.pitch) * back
+    let up = std.f32.cos(c.pitch) * dy - std.f32.sin(c.pitch) * back
+    Point { x: c.width * (0.5 + side * c.lens / (2.0 * depth * c.aspect)),
+        y: c.height * (0.5 - up * c.lens / (2.0 * depth)) }
+}
+
+priv fn rect(mut f: RenderFrame, x: f32, y: f32, w: f32, h: f32, color: u32, opacity: f32, radius: f32) {
+    f.panels.push(Panel { x, y, w, h, color, opacity, radius, angle: 0.0, size: 0.0, style: 0, align: 0 })
+}
+
+priv fn label(mut f: RenderFrame, x: f32, y: f32, text: str, size: f32, color: u32, style: u32, align: u32) {
+    f.panels.push(Panel { x, y, w: 0.0, h: 0.0, color, opacity: 1.0, radius: 0.0, angle: 0.0,
+        size, style, align, pad: text.len().to_u32() })
+    f.labels.push_str(text)
+}
+
+// The translucent pass shares the world depth test but never casts or writes shadows.
+priv fn effect(mut f: RenderFrame, kind: u32, x: f32, y: f32, z: f32,
+    w: f32, h: f32, d: f32, color: u32, opacity: f32, phase: f32) {
+    if opacity <= 0.0 { return }
+    f.effects.push(Instance { kind, x, y, z, w, h, d, color, glow: opacity, yaw: phase, pitch: 0.0, roll: 0.0 })
+}
+
+priv fn flare(mut f: RenderFrame, x: f32, y: f32, z: f32, size: f32, color: u32, strength: f32) {
+    effect(mut f, 0, x, y, z, size, size, size, color, strength, 0.0)
+}
+
+priv fn armor(mut f: RenderFrame, x: f32, y: f32, z: f32, w: f32, h: f32, d: f32, color: u32) {
+    shape(mut f, 64, x, y, z, w, h, d, color, 0.0, 0.0, 0.0, 0.0)
+}

@@ -1,0 +1,163 @@
+namespace relay
+
+priv fn objective_count(count: u64,required: u64) -> str {
+    if count>=required { "$count ✓" } else { "$count/$required" }
+}
+
+priv fn stat(mut f: RenderFrame, b: Simulation, index: u64, kind: Bonus, name: str, symbol: str, value: u64, tint: u32) {
+    let x = 36.0 + 106.0 * index.to_f32()
+    let y = f.cam.height - 61.0
+    let damaged = b.impact > 0 && ((b.blocked && kind == .Shield) || (!b.blocked && kind == .Troops))
+    let gained = b.gain_ticks > 0 && kind == b.gain
+    let color: u32 = if damaged { if b.blocked { 0x58c7ff } else { 0xff6051 } }
+        else if gained { bonus_color(kind) } else { tint }
+    let t = if damaged { std.num.min(32, b.impact).to_f32() / 32.0 } else if gained { b.gain_ticks.to_f32() / 66.0 } else { 0.0 }
+    if t > 0.0 {
+        rect(mut f, x + 1.0, y - 30.0, 104.0, 60.0, color, 0.54 * t, 9.0)
+    }
+    if index > 0 { rect(mut f, x, y - 16.0, 1.0, 32.0, 0x3a536b, 1.0, 0.0) }
+    label(mut f, x + 28.0, y, symbol, 19.0, color, 5, 1)
+    label(mut f, x + 50.0, y - 12.0, name, 11.0, color, 4, 0)
+    label(mut f, x + 50.0, y + 9.0 - 4.0 * t, "$value", if t > 0.55 { 26.0 } else { 22.0 }, 0xffffff, 2, 0)
+}
+
+priv fn battle_status(mut f: RenderFrame, b: Simulation) {
+    let cx = f.cam.width * 0.5
+    let y = f.cam.height - 60.0
+    let critical = b.crew <= 2 && b.shields == 0
+    if b.impact > 0 || critical {
+        let tint: u32 = if b.blocked && b.impact > 0 { 0x40cbff } else { 0xff3925 }
+        let intensity = if b.impact > 0 { std.num.min(32, b.impact).to_f32() / 32.0 } else { 0.28 + 0.11 * std.f32.sin(f.cam.time * 5.0) }
+        rect(mut f, 0.0, 0.0, f.cam.width, f.cam.height, tint, intensity * 0.79, -3.0)
+    }
+    let msg = ""
+    let color: u32 = 0xffffff
+    let falling = false
+    for h in b.hazards { if h.kind == .Fall { falling = true } }
+    if falling {
+        msg = if b.freeze > 0 { "Pulse active   •   Debris suspended" } else { "Incoming debris   •   Leave the red circle" }
+        color = 0xffad67
+    } else if b.convoy_z < 3.0 && b.mission == 16 {
+        msg = "Steer into the green rescue beacon"
+        color = 0x6effbc
+    } else if b.impact > 0 {
+        msg = if !b.blocked && b.lost_job>0 { "${role_name(b.lost_job)} lost   •   −1 CREW" } else if !b.blocked { "−1 CREW" } else if b.shields == 0 { "SHIELD BROKEN" } else { "BLOCKED   −1 SHIELD" }
+        color = if b.blocked { 0x85ecff } else { 0xff876d }
+
+    } else if b.gate_z > -8.0 && b.gate_z < 3.0 && !gate_choice(b.x) {
+        msg = "Pick a side • The center misses both gates"
+        color = 0xffd56b
+    } else if b.notice_ticks > 0 {
+        msg = b.notice.clone()
+        color = 0x93faff
+    } else if critical {
+        msg = "Crew critical • Take a shield or crew gate"
+        color = 0xff9273
+    } else if b.mission >= 5 && b.tick < 240 {
+        msg = if b.hold { "Keep the relay intact" } else { mission_orders(b.mission,b.expedition) }
+    } else if b.mission == 0 && b.tick >= 1050 && b.tick < 1320 {
+        msg = "Space freezes threats at full charge"
+    } else if b.mission == 0 && b.tick >= 1330 && b.tick < 1590 {
+        msg = "Q switches targets   •   E fires a full heavy"
+    } else if b.mission == 1 && b.tick > 689 && b.tick < 955 {
+        msg = "Steer clear of red marks on the road"
+    } else if b.tick < 155 {
+        msg = "Steer with the pointer or A / D"
+    } else if b.tick < 397 {
+        msg = "Steer left or right to choose a gate"
+    } else if b.tick >= 515 && b.tick < 775 {
+        msg = if b.mission == 0 { "Shields absorb hits before crew" } else { "Every 20 kills in a row earns 5 salvage" }
+    } else if b.tick >= 775 && b.tick < 1045 {
+        msg = "Hits and escapes break your streak"
+    }
+    if !msg.is_empty() {
+        rect(mut f, cx - 194.0, y - 22.0, 388.0, 44.0, 0x091529, 0.91, 9.0)
+        label(mut f, cx, y, msg, 17.0, color, 2, 1)
+    }
+}
+
+priv fn combat_hud(mut f: RenderFrame, mut g: GameState, input: InputState) {
+    let w = f.cam.width
+    let h = f.cam.height
+    let cx = w * 0.5
+    let b = g.battle
+    rect(mut f, 0.0, 0.0, w, 152.0, 0x040e21, 0.95, -1.0)
+    rect(mut f, 0.0, h - 139.0, w, 139.0, 0x040e21, 0.95, -2.0)
+    battle_status(mut f, b)
+    if g.save.quiet { for p in mut f.panels { if p.radius == -3.0 { p.opacity *= 0.31 } } }
+    let mode = if b.range_mode { "TEST RANGE • ESC" } else if b.hold { "WAVE ${b.wave}" } else if b.expedition { "STAGE ${b.stage + 1} / 5" } else if b.veteran { "VETERAN" } else { "MISSION" }
+    label(mut f, 38.0, 34.0, if b.hold || b.range_mode { mode } else { "$mode   ${mission_number(b.mission)}" }, 13.0, if b.veteran { 0xff9767 } else { 0xffc357 }, 4, 0)
+    label(mut f, 37.0, 66.0, if b.hold { "Hold the Line" } else { mission_name(b.mission) }, 27.0, 0xffffff, 2, 0)
+    let boss = b.boss_hp > 0
+    let length = length_ticks(b)
+    let obj = objective(b.mission)
+    let percent = std.num.min(99, b.tick * 100 / length)
+    let cores = objective_count(b.destroyed,core_goal(b))
+    let rescued = objective_count(b.rescued,if b.expedition { 1 } else { 2 })
+    let title = if b.run_in > 0 { "INBOUND    /    ${(b.run_in+59)/60} s" } else if b.finale > 0 { "TARGET DESTROYED" }
+        else if boss && b.hold { "${boss_name(b.mission)}   •   RELAY ${b.integrity}%" }
+        else if boss { boss_name(b.mission) }
+        else if b.hold { "RELAY ${b.integrity}%   •   WAVE $percent%" }
+        else if b.mission == 16 { "RESCUED $rescued • ${b.integrity}% HULL" }
+        else if obj == .Sabotage {
+            let target = if b.mission == 17 { "SHIPS" } else if b.mission == 22 { "NESTS" } else { "CORES" }
+            "$target $cores    •    $percent%" }
+        else if obj == .Escort || obj == .Siege || obj == .Intercept {
+            let asset = if obj == .Siege { "RELAY" } else if obj == .Escort { "CONVOY" } else { "FRONT" }
+            "$asset  ${b.integrity}%    /    $percent%"
+        } else { "DISTANCE   $percent%" }
+    if !boss && !b.range_mode && !stationary(b) && b.tick+600>=length && b.finale==0 {
+        title = "${destination(b,false)}    /    $percent%"
+        if obj==.Escort || obj==.Intercept { title = "${destination(b,false)}   •   ${b.integrity}% HULL" }
+        if obj==.Sabotage { title = "EXTRACTION   •   $cores TARGETS" }
+        if b.mission==16 { title = "TERMINAL   •   $rescued RESCUED   •   ${b.integrity}% HULL" }
+    }
+    label(mut f, cx, 36.0, title, 15.0, 0xffffff, 4, 1)
+    let progress = if boss { b.boss_hp.to_f32() / boss_health(b).to_f32() } else { std.num.min(1.0, b.tick.to_f32() / length.to_f32()) }
+    rect(mut f, cx - 162.0, 57.0, 324.0, 8.0, 0x071727, 0.9, 4.0)
+    rect(mut f, cx - 162.0, 57.0, 324.0 * progress, 8.0, if boss { 0xff4364 } else { 0xffc354 }, 1.0, 4.0)
+    label(mut f, w - 108.0, 34.0, "${b.kills} KILLS   ${b.streak} STREAK", 16.0, 0xffffff, 4, 2)
+    let alert = b.escape_ticks > 0
+    let detail = if !alert && b.streak_ticks>0 { "+5 STREAK SALVAGE" } else { "${b.escaped} ESCAPED" }
+    let tone: u32 = if alert { 0xff9574 } else if b.streak_ticks > 0 { 0xffdd77 } else { 0xc2dcec }
+    label(mut f,w-108.0,63.0,detail,14.0,tone,4,2)
+    if alert { breach_alert(mut f,b) }
+    if icon_button(mut f, input, w - 82.0, 27.0, "pause.fill") {
+        g.target = b.x
+        enter_menu(mut g,.Pause)
+    }
+    rect(mut f, 35.0, h - 93.0, 320.0, 64.0, 0x0a1b2e, 0.96, 11.0)
+    stat(mut f, b, 0, .Troops, "CREW", "person.2.fill", b.crew, if b.crew <= 2 { 0xff6952 } else { 0xffcd65 })
+    stat(mut f, b, 1, .Shield, "SHIELD", "shield.fill", b.shields, if b.shields > 0 { 0x73eeff } else { 0x8398b1 })
+    stat(mut f, b, 2, .Power, "DMG", "bolt.fill", b.power+b.training, weapon_color(weapon_rank(b.power)))
+    label(mut f, 40.0, h - 111.0, "${weapon_name(weapon(b.kit.gun))}   /   ${shield_name(b.kit.shield)}", 16.0, 0xe7f2f9, 2, 0)
+    let active = if b.overdrive > 0 { "DOUBLE DMG" } else if b.blast > 0 { "BLAST" } else if b.pierce > 0 { "PIERCING" } else if b.haste > 0 { "RAPID" } else { "" }
+    let remaining = if b.overdrive > 0 { b.overdrive } else if b.blast > 0 { b.blast } else if b.pierce > 0 { b.pierce } else { b.haste }
+    if remaining > 0 {
+        let name = if remaining > 1800 { active } else { "$active  ${(remaining + 59) / 60}s" }
+        label(mut f, w - 43.0, h - 111.0, name, 15.0, 0xffd885, 4, 2)
+    }
+    let power = b.heavy
+    let combat = b.run_in==0 && b.finale==0
+    let armed = combat && power==100
+    let title = if !combat && power==100 { "E   Standby" } else if power == 100 { "E   ${heavy_name(b.kit.heavy)}" } else { "E   Heavy   $power%" }
+    let priority = option_row(mut f,input,cx-162.0,h-145.0,142.0,if b.priority { "Q   Priority" } else { "Q   Nearest" },"",b.priority,true)
+    let fire = option_row(mut f,input,cx-12.0,h-145.0,184.0,title,"",armed,armed)
+    let charged = combat && b.charge==100 && b.freeze==0
+    let pulse = if b.freeze > 0 { "PULSE ACTIVE" } else if charged { "PULSE READY" } else if b.charge==100 { "STANDBY" } else { "PULSE  ${b.charge}%" }
+    let frac = if b.freeze > 0 { b.freeze.to_f32() / (90 + b.lab * 30).to_f32() } else { b.charge.to_f32() / 100.0 }
+    if charged {
+        rect(mut f, w - 304.0, h - 95.0, 271.0, 68.0, 0x54fff2, 0.7 + 0.3 * std.f32.sin(f.cam.time * 5.0), 12.0)
+    }
+    rect(mut f, w - 302.0, h - 93.0, 267.0, 64.0, 0x0a1b2e, 0.97, 11.0)
+    label(mut f, w - 285.0, h - 69.0, pulse, 15.0, 0x7bfff7, 4, 0)
+    label(mut f, w - 53.0, h - 69.0, "SPACE", 14.0, 0xfefefe, 4, 2)
+    rect(mut f, w - 285.0, h - 49.0, 233.0, 5.0, 0x39546d, 1.0, 2.0)
+    rect(mut f, w - 285.0, h - 49.0, 233.0 * frac, 5.0, if alert && b.recent.pulse > 0 { 0xff876d } else { 0x4cf7fa }, 1.0, 2.0)
+    if charged && inside(f,input,w-302.0,h-93.0,267.0,64.0) { f.hot = true }
+    if g.screen == .Flight && input.clicked == 1 {
+        if priority { g.battle.priority = !g.battle.priority }
+        if fire { unleash(mut g.battle) }
+        if charged && inside(f,input,w-302.0,h-93.0,267.0,64.0) { g.pulse = true }
+    }
+}

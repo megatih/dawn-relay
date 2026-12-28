@@ -1,5 +1,8 @@
 # Dawn Relay
 
+> [!TIP]
+> **[LATEST UPDATE: Play DAWN RELAY in your browser!](https://megatih.synology.me/dawnrelay/)**
+
 **A squad shooter and colony defense game for Apple silicon.** Steer a squad through upgrade gates, hold the road against alien swarms and spend the salvage on a colony that can survive the next siege.
 
 [Download for Mac](https://github.com/megatih/dawn-relay/releases/tag/v4.3.0) · [Player guide](docs/player-guide.md) · [How I built Dawn Relay](https://megatih.github.io/2026-12-28-building-dawn-relay-with-blood-and-codex/) · [Build from source](#build-from-source) · [Playtest results](docs/qa.md)

@@ -2,7 +2,7 @@
 
 **A squad shooter and colony defense game for Apple silicon.** Steer a squad through upgrade gates, hold the road against alien swarms and spend the salvage on a colony that can survive the next siege.
 
-[Download for Mac](https://github.com/megatih/dawn-relay/releases/tag/v4.3.0) · [Player guide](docs/player-guide.md) · [Build from source](#build-from-source) · [Playtest results](docs/qa.md)
+[Download for Mac](https://github.com/megatih/dawn-relay/releases/tag/v4.3.0) · [Player guide](docs/player-guide.md) · [How I built Dawn Relay](https://megatih.github.io/2026-12-28-building-dawn-relay-with-blood-and-codex/) · [Build from source](#build-from-source) · [Playtest results](docs/qa.md)
 
 ![A shielded squad fights the Swarm Queen in Heart of the Swarm](docs/images/swarm-queen.jpg)
 
@@ -37,6 +37,12 @@ Combat includes bright flashes and camera shake. **Settings** offers reduced fla
 - **Campaign** spans 25 missions, six objectives and five bosses. Try locked gear in the Armory before investing in upgrades.
 - **Hold the Line** lets you build defenses across five lanes. Bank your haul between waves or keep fighting into endless mode.
 - **Expeditions** offer branching routes, weather and perks. Veteran missions track a separate set of scores.
+
+## How I built Dawn Relay
+
+I gave myself a small project to try out Blood and Codex. Could I make one of those games where you steer a handful of soldiers through a gate and come out with an army?
+
+The first playable version took 29 minutes. In [my illustrated development diary](https://megatih.github.io/2026-12-28-building-dawn-relay-with-blood-and-codex/), I follow the game from that five-mission prototype through the 4.3 playtest, explain why turning off the sound took the frame rate from 42 to 60 FPS, and share how much time and how many tokens Codex used.
 
 ## Build from source
 

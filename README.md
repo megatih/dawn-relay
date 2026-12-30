@@ -1,5 +1,7 @@
 # Dawn Relay
 
+[![BloodPkg](https://bloodpkg.org/badge/megatih/dawn-relay.svg)](https://bloodpkg.org/pkg/megatih/dawn-relay/)
+
 > [!TIP]
 > **[LATEST UPDATE: Play DAWN RELAY in your browser!](https://megatih.synology.me/dawnrelay/)**
 
